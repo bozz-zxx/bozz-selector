@@ -55,7 +55,7 @@ export function ElementTag({ node, deleteNode, selected }: NodeViewProps) {
     <NodeViewWrapper
       as="span"
       className={[
-        'vpb-element-tag group relative mx-0.5 my-0.5 inline-flex select-none items-center rounded-md border px-1.5 py-[3px] align-middle font-mono text-[11px] leading-none',
+        'vpb-element-tag group relative mx-1 my-0.5 inline-flex select-none items-center rounded-md border px-1.5 py-[3px] align-middle font-mono text-[11px] leading-none',
         colorClass,
         selected ? 'ring-1 ring-sky-400/70' : '',
       ].join(' ')}

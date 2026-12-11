@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { JSONContent } from '@tiptap/core';
 import {
+  buildCopyText,
   buildPromptText,
   countElementBlocks,
   countTextCharacters,
@@ -182,6 +183,21 @@ describe('buildPromptText', () => {
     const text = buildPromptText(doc);
     expect(text.length).toBeLessThan(61000);
     expect(text).toContain('已截断');
+  });
+});
+
+describe('buildCopyText', () => {
+  it('在提示词最前面加页面路径，并与原内容空一行', () => {
+    const prompt = '【元素 1】\n标签：button\n\n请把按钮改成红色。';
+    expect(buildCopyText(prompt, '/products/list?page=2')).toBe(
+      `页面路径: /products/list?page=2\n\n${prompt}`,
+    );
+  });
+
+  it('页面路径位于复制内容开头', () => {
+    const text = buildCopyText('原文提示词', '/login');
+    expect(text.startsWith('页面路径: /login\n\n')).toBe(true);
+    expect(text.endsWith('原文提示词')).toBe(true);
   });
 });
 

@@ -14,7 +14,7 @@ import { loadWindowState, saveWindowState } from '../../../core/storage';
 import type { EditorWindowState, ToastTone } from '../../../core/types';
 import { clamp } from '../../../core/utils';
 import type { AppController } from '../app-controller';
-import { EditorWindow, type EditorStats } from './Editor';
+import { EditorWindow } from './Editor';
 import { StatusStrip } from './components/StatusStrip';
 import { computeAnchoredPosition, type AnchoredPosition } from './positioning';
 
@@ -39,7 +39,6 @@ export function App({ controller }: { controller: AppController }) {
 
   const [windowState, setWindowState] = useState<EditorWindowState>(DEFAULT_WINDOW_STATE);
   const [windowStateLoaded, setWindowStateLoaded] = useState(false);
-  const [stats, setStats] = useState<EditorStats>({ elements: 0, chars: 0 });
   const [contentHeight, setContentHeight] = useState(23);
   const [isResizing, setIsResizing] = useState(false);
   const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
@@ -88,10 +87,6 @@ export function App({ controller }: { controller: AppController }) {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
-  }, []);
-
-  const handleStatsChange = useCallback((next: EditorStats) => {
-    setStats(next);
   }, []);
 
   const handleContentHeightChange = useCallback((height: number) => {
@@ -286,10 +281,7 @@ export function App({ controller }: { controller: AppController }) {
       data-vpb-window=""
     >
       <StatusStrip
-        mode={mode}
         collapsed={windowState.collapsed}
-        elementCount={stats.elements}
-        charCount={stats.chars}
         onDragStart={handleDragStart}
         onClear={() => controller.clear()}
         onToggleCollapse={() =>
@@ -311,7 +303,6 @@ export function App({ controller }: { controller: AppController }) {
         controller={controller}
         mode={mode}
         collapsed={windowState.collapsed}
-        onStatsChange={handleStatsChange}
         onContentHeightChange={handleContentHeightChange}
         onToast={showToast}
       />

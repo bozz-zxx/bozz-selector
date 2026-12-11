@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
 import { copyTextToClipboard } from '../../../core/clipboard';
 import {
+  buildCopyText,
   buildPromptText,
   countElementBlocks,
   countTextCharacters,
@@ -25,7 +26,6 @@ export interface EditorWindowProps {
   controller: AppController;
   mode: AppMode;
   collapsed: boolean;
-  onStatsChange: (stats: EditorStats) => void;
   onContentHeightChange: (height: number) => void;
   onToast: (message: string, tone: ToastTone) => void;
 }
@@ -34,7 +34,6 @@ export function EditorWindow({
   controller,
   mode,
   collapsed,
-  onStatsChange,
   onContentHeightChange,
   onToast,
 }: EditorWindowProps) {
@@ -50,18 +49,13 @@ export function EditorWindow({
     [pageKey],
   );
 
-  const updateStats = useCallback(
-    (instance: { getJSON: () => JSONContent }) => {
-      const json = instance.getJSON();
-      const next = {
-        elements: countElementBlocks(json),
-        chars: countTextCharacters(json),
-      };
-      setStats(next);
-      onStatsChange(next);
-    },
-    [onStatsChange],
-  );
+  const updateStats = useCallback((instance: { getJSON: () => JSONContent }) => {
+    const json = instance.getJSON();
+    setStats({
+      elements: countElementBlocks(json),
+      chars: countTextCharacters(json),
+    });
+  }, []);
 
   const editor = useEditor({
     extensions: [
@@ -156,9 +150,12 @@ export function EditorWindow({
       onToast('编辑器为空，没有可复制的内容', 'info');
       return;
     }
-    const succeeded = await copyTextToClipboard(text);
+    // 把当前页面路径放在最前面，方便 AI 定位元素所在页面
+    const pagePath = `${location.pathname}${location.search}`;
+    const succeeded = await copyTextToClipboard(buildCopyText(text, pagePath));
     if (succeeded) {
-      onToast(`已复制提示词（${text.length} 字）`, 'success');
+      editor.commands.clearContent(true);
+      onToast(`已复制提示词（${text.length} 字），输入框已清空`, 'success');
     } else {
       onToast('复制失败：请确认页面已获得焦点或剪贴板权限', 'error');
     }

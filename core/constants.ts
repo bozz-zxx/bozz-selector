@@ -3,8 +3,8 @@ import type { EditorWindowState } from './types';
 export const PRODUCT_NAME = 'Visual Prompt';
 
 /** 编辑器默认尺寸（px），短圆角矩形输入框 */
-export const EDITOR_DEFAULT_WIDTH = 480;
-export const EDITOR_DEFAULT_HEIGHT = 64;
+export const EDITOR_DEFAULT_WIDTH = 400;
+export const EDITOR_DEFAULT_HEIGHT = 56;
 /** 固定圆角（px）：矩形外观，不随高度变化 */
 export const EDITOR_CORNER_RADIUS = 12;
 /** 折叠后的窗口高度（px） */

@@ -3,8 +3,8 @@ import { browser } from 'wxt/browser';
 import type { EditorWindowState, StoredEditorContent } from './types';
 
 export const STORAGE_KEYS = {
-  // v3：输入框改为短圆角矩形（480px），默认尺寸与定位方式均变化
-  windowState: 'vpb:window-state:v3',
+  // v4：输入框整体缩小（400×56），避免沿用旧版保存的尺寸
+  windowState: 'vpb:window-state:v4',
   contentPrefix: 'vpb:content:',
 } as const;
 

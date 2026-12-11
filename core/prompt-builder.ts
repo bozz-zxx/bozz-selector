@@ -64,6 +64,14 @@ export function buildPromptText(doc: JSONContent | null | undefined): string {
   return result;
 }
 
+/**
+ * 在提示词最前面加上当前页面路径，
+ * 让接收提示词的 AI 知道元素位于哪个页面。
+ */
+export function buildCopyText(promptText: string, pagePath: string): string {
+  return `页面路径: ${pagePath}\n\n${promptText}`;
+}
+
 /** 提取节点内部的纯文本，hardBreak 转为换行 */
 export function extractNodeText(node: JSONContent): string {
   if (typeof node.text === 'string') return node.text;
