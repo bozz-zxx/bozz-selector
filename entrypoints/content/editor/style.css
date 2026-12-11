@@ -1,0 +1,91 @@
+@import "tailwindcss";
+
+/* ProseMirror 用于光标占位的行内分隔符；Tailwind preflight 会把 img 设为 block，
+   不覆盖会导致每个行内元素各自换行 */
+.ProseMirror-separator {
+  display: inline !important;
+  border: 0 !important;
+  margin: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* 编辑区单行时垂直居中，多行时正常滚动 */
+.vpb-editor-scroll {
+  display: flex;
+  flex-direction: column;
+}
+
+.vpb-editor-scroll > div {
+  width: 100%;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.vpb-editor-content {
+  outline: none;
+  min-height: 1.65em;
+  /* 元素标签编号由 CSS counter 自动计算，删除/插入时无需重新渲染 */
+  counter-reset: vpb-element;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #ececec;
+  caret-color: #60a5fa;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.vpb-editor-content p {
+  margin: 0 0 4px;
+}
+
+/* 标签编号：counter 按文档顺序自动递增 */
+.vpb-element-tag {
+  counter-increment: vpb-element;
+}
+
+.vpb-element-tag::after {
+  content: " " counter(vpb-element);
+}
+
+.vpb-editor-content p:last-child {
+  margin-bottom: 0;
+}
+
+.vpb-editor-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #6f7378;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.vpb-editor-content ::selection {
+  background: rgba(59, 130, 246, 0.35);
+}
+
+/* 行内元素标签在被 ProseMirror 选中时的高亮由组件自身处理，
+   这里仅隐藏默认的节点选取轮廓 */
+.vpb-editor-content .ProseMirror-selectednode {
+  outline: none;
+}
+
+.vpb-window ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.vpb-window ::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border-radius: 4px;
+}
+
+.vpb-window ::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
+.vpb-window ::-webkit-scrollbar-track {
+  background: transparent;
+}

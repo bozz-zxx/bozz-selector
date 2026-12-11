@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import type { JSONContent } from '@tiptap/core';
+import {
+  buildPromptText,
+  countElementBlocks,
+  countTextCharacters,
+  extractNodeText,
+  formatElementSnapshot,
+} from '../core/prompt-builder';
+import type { ElementSnapshot } from '../core/types';
+
+function makeSnapshot(overrides: Partial<ElementSnapshot> = {}): ElementSnapshot {
+  return {
+    id: 'snap-1',
+    tagName: 'button',
+    elementId: 'login',
+    className: 'login-btn',
+    text: '登录',
+    selector: '.login-btn',
+    html: '<button class="login-btn">登录</button>',
+    styles: {
+      'background-color': 'rgb(37, 99, 235)',
+      color: 'rgb(255, 255, 255)',
+    },
+    parentInfo: '<section class="card">',
+    pageUrl: 'https://example.com/login',
+    pageTitle: '登录页',
+    timestamp: 1700000000000,
+    ...overrides,
+  };
+}
+
+function elementNode(snapshot: ElementSnapshot): JSONContent {
+  return { type: 'elementBlock', attrs: { blockId: snapshot.id, snapshot } };
+}
+
+function textNode(text: string): JSONContent {
+  return { type: 'text', text };
+}
+
+function paragraph(...content: JSONContent[]): JSONContent {
+  return { type: 'paragraph', content };
+}
+
+describe('formatElementSnapshot', () => {
+  it('输出完整的元素引用格式', () => {
+    const text = formatElementSnapshot(makeSnapshot(), 1);
+    expect(text).toContain('【元素 1】');
+    expect(text).toContain('标签：button');
+    expect(text).toContain('文本：登录');
+    expect(text).toContain('选择器：.login-btn');
+    expect(text).toContain('HTML：');
+    expect(text).toContain('<button class="login-btn">登录</button>');
+    expect(text).toContain('关键样式：');
+    expect(text).toContain('background-color: rgb(37, 99, 235)');
+  });
+
+  it('没有文本和样式时给出合理占位', () => {
+    const text = formatElementSnapshot(makeSnapshot({ text: '', styles: {} }), 2);
+    expect(text).toContain('【元素 2】');
+    expect(text).toContain('文本：（无文本）');
+    expect(text).not.toContain('关键样式：');
+  });
+});
+
+describe('buildPromptText', () => {
+  it('按照编辑器显示顺序拼接元素与用户文字', () => {
+    const first = makeSnapshot({ id: 'a' });
+    const second = makeSnapshot({
+      id: 'b',
+      tagName: 'a',
+      text: '注册',
+      selector: '.register-btn',
+      html: '<a class="register-btn">注册</a>',
+    });
+
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(elementNode(first), textNode('把这个按钮的背景颜色修改成红色。')),
+        paragraph(elementNode(second), textNode('把这个按钮的背景颜色修改成蓝色。')),
+      ],
+    };
+
+    const text = buildPromptText(doc);
+    const redIndex = text.indexOf('把这个按钮的背景颜色修改成红色。');
+    const blueIndex = text.indexOf('把这个按钮的背景颜色修改成蓝色。');
+    expect(text.indexOf('【元素 1】')).toBeLessThan(redIndex);
+    expect(redIndex).toBeLessThan(text.indexOf('【元素 2】'));
+    expect(text.indexOf('【元素 2】')).toBeLessThan(blueIndex);
+  });
+
+  it('同一段落内文字与元素标签混排时按顺序导出', () => {
+    const snapshot = makeSnapshot({ id: 'inline' });
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(
+          textNode('请把'),
+          elementNode(snapshot),
+          textNode('的背景颜色修改成红色。'),
+        ),
+      ],
+    };
+    const text = buildPromptText(doc);
+    expect(text.indexOf('请把')).toBeLessThan(text.indexOf('【元素 1】'));
+    expect(text.indexOf('【元素 1】')).toBeLessThan(text.indexOf('的背景颜色修改成红色。'));
+  });
+
+  it('元素编号随文档顺序重新计算', () => {
+    const first = makeSnapshot({ id: 'a' });
+    const second = makeSnapshot({ id: 'b', tagName: 'a', text: '注册' });
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [paragraph(elementNode(second)), paragraph(elementNode(first))],
+    };
+    const text = buildPromptText(doc);
+    expect(text.indexOf('【元素 1】')).toBeLessThan(text.indexOf('标签：a'));
+    expect(text.indexOf('【元素 2】')).toBeLessThan(text.indexOf('标签：button'));
+  });
+
+  it('忽略空段落，保留文字顺序', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(textNode('第一段')),
+        { type: 'paragraph' },
+        paragraph(textNode('第二段')),
+      ],
+    };
+    expect(buildPromptText(doc)).toBe('第一段\n\n第二段');
+  });
+
+  it('hardBreak 转换为换行', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [paragraph(textNode('第一行'), { type: 'hardBreak' }, textNode('第二行'))],
+    };
+    expect(buildPromptText(doc)).toBe('第一行\n第二行');
+  });
+
+  it('缺少 snapshot 的元素标签被安全跳过', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(
+          { type: 'elementBlock', attrs: { blockId: 'broken', snapshot: null } },
+          textNode('仍然输出文字'),
+        ),
+      ],
+    };
+    expect(buildPromptText(doc)).toBe('仍然输出文字');
+  });
+
+  it('空文档返回空字符串', () => {
+    expect(buildPromptText(null)).toBe('');
+    expect(buildPromptText({ type: 'doc' })).toBe('');
+    expect(buildPromptText({ type: 'doc', content: [] })).toBe('');
+  });
+
+  it('导出时过滤输入法锚点零宽空格', () => {
+    const snapshot = makeSnapshot();
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(
+          elementNode(snapshot),
+          textNode('​请修改按钮颜色​'),
+        ),
+      ],
+    };
+    const text = buildPromptText(doc);
+    expect(text).not.toContain('​');
+    expect(text).toContain('请修改按钮颜色');
+  });
+
+  it('超长内容会被截断', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [paragraph(textNode('长'.repeat(70000)))],
+    };
+    const text = buildPromptText(doc);
+    expect(text.length).toBeLessThan(61000);
+    expect(text).toContain('已截断');
+  });
+});
+
+describe('统计函数', () => {
+  const snapshot = makeSnapshot();
+
+  it('countElementBlocks 统计行内元素标签', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(elementNode(snapshot), textNode('文字'), elementNode(snapshot)),
+        paragraph(elementNode(snapshot)),
+      ],
+    };
+    expect(countElementBlocks(doc)).toBe(3);
+    expect(countElementBlocks(null)).toBe(0);
+  });
+
+  it('countTextCharacters 忽略元素标签、输入法锚点与空白', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(elementNode(snapshot), textNode('​你好 世界')),
+        paragraph(textNode('abc​')),
+      ],
+    };
+    expect(countTextCharacters(doc)).toBe(7);
+  });
+
+  it('extractNodeText 递归读取文本', () => {
+    expect(
+      extractNodeText({
+        type: 'paragraph',
+        content: [textNode('a'), textNode('b')],
+      }),
+    ).toBe('ab');
+  });
+});

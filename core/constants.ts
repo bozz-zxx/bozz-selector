@@ -1,0 +1,83 @@
+import type { EditorWindowState } from './types';
+
+export const PRODUCT_NAME = 'Visual Prompt';
+
+/** 编辑器默认尺寸（px），短圆角矩形输入框 */
+export const EDITOR_DEFAULT_WIDTH = 480;
+export const EDITOR_DEFAULT_HEIGHT = 64;
+/** 固定圆角（px）：矩形外观，不随高度变化 */
+export const EDITOR_CORNER_RADIUS = 12;
+/** 折叠后的窗口高度（px） */
+export const EDITOR_COLLAPSED_HEIGHT = 44;
+/** 编辑器最小高度（px） */
+export const EDITOR_MIN_HEIGHT = 56;
+/** 编辑器内容上下内边距总和（px），用于动态高度计算 */
+export const EDITOR_CONTENT_VERTICAL_PADDING = 16;
+/** 悬浮状态条高度（px） */
+export const EDITOR_STATUS_STRIP_HEIGHT = 24;
+/** 距离视口底部的默认距离（px） */
+export const EDITOR_BOTTOM_OFFSET = 20;
+/** 编辑器与视口边缘的安全边距（px） */
+export const EDITOR_VIEWPORT_MARGIN = 12;
+/** 锚定到所选元素下方时的间距（px），预留悬浮状态条的高度 */
+export const EDITOR_ANCHOR_GAP_BELOW = 32;
+/** 锚定到所选元素上方时的间距（px） */
+export const EDITOR_ANCHOR_GAP_ABOVE = 12;
+/** 锚定定位时与视口边缘的最小距离（px） */
+export const EDITOR_ANCHOR_VIEWPORT_MARGIN = 8;
+
+/** 插件 UI 最高层级 */
+export const UI_Z_INDEX = 2147483647;
+/** 元素高亮层层级（低于 UI，避免遮挡编辑器交互） */
+export const HIGHLIGHT_Z_INDEX = 2147483646;
+
+/** 单个元素 HTML 最大字符数 */
+export const HTML_MAX_LENGTH = 3000;
+/** HTML 提取的最大 DOM 深度 */
+export const HTML_MAX_DEPTH = 6;
+/** 元素文本最大字符数 */
+export const TEXT_MAX_LENGTH = 500;
+/** 导出提示词的最大长度 */
+export const MAX_PROMPT_LENGTH = 60000;
+
+/** 编辑器内容保存防抖（ms） */
+export const SAVE_DEBOUNCE_MS = 400;
+/** 窗口状态保存防抖（ms） */
+export const WINDOW_SAVE_DEBOUNCE_MS = 300;
+
+/**
+ * 零宽空格：插入元素标签后紧跟的文本锚点。
+ * 输入法组合需要光标位于文本节点内才能正确替换拼音；
+ * 该字符不可见，导出和字数统计时会被过滤。
+ */
+export const ZERO_WIDTH_SPACE = '​';
+
+/** 第一版提取的关键 CSS 属性（kebab-case，用于导出展示） */
+export const STYLE_PROPERTIES = [
+  'display',
+  'position',
+  'width',
+  'height',
+  'margin',
+  'padding',
+  'background-color',
+  'color',
+  'font-size',
+  'font-weight',
+  'border',
+  'border-radius',
+  'box-shadow',
+  'opacity',
+  'z-index',
+  'text-align',
+] as const;
+
+export const DEFAULT_WINDOW_STATE: EditorWindowState = {
+  width: EDITOR_DEFAULT_WIDTH,
+  height: EDITOR_DEFAULT_HEIGHT,
+  collapsed: false,
+  position: null,
+};
+
+/** 编辑器内部元素使用的 data 属性，用于事件隔离判断 */
+export const PLUGIN_HOST_TAG = 'visual-prompt-builder-root';

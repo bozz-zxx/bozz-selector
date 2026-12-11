@@ -1,0 +1,299 @@
+import type { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import { ZERO_WIDTH_SPACE } from '../../core/constants';
+import type { AppMode, ElementSnapshot, ToastMessage, ToastTone } from '../../core/types';
+import { extractElementSnapshot } from './extractor/dom-extractor';
+import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
+
+/** 可替换的选择器接口，便于单元测试注入 stub */
+export interface PickerLike {
+  start(): void;
+  stop(): void;
+  destroy(): void;
+  readonly isActive?: boolean;
+}
+
+/** 最近一次选中元素在视口中的位置，供编辑器自动定位 */
+export interface PickAnchor {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export interface AppControllerOptions {
+  picker?: PickerLike;
+}
+
+/**
+ * 插件在单个标签页中的状态控制器。
+ * 负责 AppMode 状态机、元素选择器生命周期、快捷键以及编辑器实例的桥接。
+ */
+export class AppController {
+  private modeValue: AppMode = 'hidden';
+  private readonly listeners = new Set<() => void>();
+  private readonly toastListeners = new Set<(toast: ToastMessage) => void>();
+  private readonly anchorListeners = new Set<(anchor: PickAnchor) => void>();
+  private editor: Editor | null = null;
+  private pluginHost: Element | null = null;
+  private readonly picker: PickerLike;
+  private readonly keydownHandler: (event: KeyboardEvent) => void;
+
+  constructor(options: AppControllerOptions = {}) {
+    this.picker =
+      options.picker ??
+      new ElementPicker({
+        getPluginRoot: () => this.pluginHost,
+        onPick: (element, pickOptions) => this.handleElementPicked(element, pickOptions),
+        onCancel: () => this.setMode('editing'),
+      });
+    this.keydownHandler = this.handleKeyDown;
+    document.addEventListener('keydown', this.keydownHandler, true);
+  }
+
+  get mode(): AppMode {
+    return this.modeValue;
+  }
+
+  /** 供 useSyncExternalStore 使用，引用保持稳定 */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getModeSnapshot = (): AppMode => this.modeValue;
+
+  onToast = (listener: (toast: ToastMessage) => void): (() => void) => {
+    this.toastListeners.add(listener);
+    return () => {
+      this.toastListeners.delete(listener);
+    };
+  };
+
+  /** 订阅"选中元素"事件，编辑器据此把自己定位到该元素下方 */
+  onPickAnchor = (listener: (anchor: PickAnchor) => void): (() => void) => {
+    this.anchorListeners.add(listener);
+    return () => {
+      this.anchorListeners.delete(listener);
+    };
+  };
+
+  attachPluginHost(host: Element | null): void {
+    this.pluginHost = host;
+  }
+
+  attachEditor(editor: Editor): void {
+    this.editor = editor;
+  }
+
+  detachEditor(editor: Editor): void {
+    if (this.editor === editor) this.editor = null;
+  }
+
+  setMode(mode: AppMode): void {
+    if (mode === this.modeValue) return;
+    this.modeValue = mode;
+
+    if (mode === 'selecting') {
+      this.picker.start();
+      // 进入选择模式后保持编辑器焦点：点击页面元素会被 picker 阻止默认聚焦，
+      // 因此不会打断多选，同时用户随时可以直接打字。
+      this.focusEditorSoon();
+    } else {
+      this.picker.stop();
+      if (mode === 'editing') {
+        // 打开编辑器或退出选择模式后，输入框自动获取焦点
+        this.focusEditorSoon();
+      }
+    }
+    this.emit();
+  }
+
+  open(): void {
+    if (this.modeValue === 'hidden') {
+      this.setMode('editing');
+    } else {
+      this.focusEditorSoon();
+    }
+  }
+
+  close(): void {
+    this.setMode('hidden');
+  }
+
+  toggle(): void {
+    this.setMode(this.modeValue === 'hidden' ? 'editing' : 'hidden');
+  }
+
+  togglePicking(): void {
+    if (this.modeValue === 'editing') {
+      this.setMode('selecting');
+    } else if (this.modeValue === 'selecting') {
+      this.setMode('editing');
+    }
+  }
+
+  startPicking(): void {
+    this.setMode('selecting');
+  }
+
+  stopPicking(): void {
+    if (this.modeValue === 'selecting') this.setMode('editing');
+  }
+
+  clear(): void {
+    if (!this.editor || this.editor.isDestroyed) return;
+    this.editor.chain().focus().clearContent(true).run();
+    this.emitToast('已清空编辑器，可使用 Ctrl+Z 撤销', 'success');
+  }
+
+  insertSnapshot(snapshot: ElementSnapshot): boolean {
+    const editor = this.editor;
+    if (!editor || editor.isDestroyed) {
+      this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
+      return false;
+    }
+
+    // 始终追加到文档末尾：选择元素时编辑器通常处于失焦状态，
+    // 旧光标位置可能停留在任意位置，追加末尾符合"选完继续描述"的使用方式。
+    const appendAt = TextSelection.atEnd(editor.state.doc).from;
+    const elementNode = {
+      type: 'elementBlock',
+      attrs: { blockId: snapshot.id, snapshot },
+    };
+    editor
+      .chain()
+      // 标签后紧跟一个零宽空格文本节点：输入法组合需要文本节点作为锚点，
+      // 否则组合范围会被折叠，上屏文本追加在拼音后造成重复输入。
+      .insertContentAt(
+        appendAt,
+        [elementNode, { type: 'text', text: ZERO_WIDTH_SPACE }],
+        { updateSelection: false },
+      )
+      // 标签和零宽空格各占 1 个位置，把光标放到零宽空格右侧
+      .setTextSelection(appendAt + 2)
+      .run();
+    return true;
+  }
+
+  emitToast(message: string, tone: ToastTone): void {
+    for (const listener of this.toastListeners) {
+      listener({ message, tone });
+    }
+  }
+
+  destroy(): void {
+    document.removeEventListener('keydown', this.keydownHandler, true);
+    this.picker.destroy();
+    this.editor = null;
+    this.pluginHost = null;
+    this.listeners.clear();
+    this.toastListeners.clear();
+    this.anchorListeners.clear();
+  }
+
+  private handleElementPicked(element: Element, options: ElementPickOptions): void {
+    try {
+      if (!element.isConnected) {
+        throw new Error('目标元素已从页面中移除');
+      }
+      const rect = element.getBoundingClientRect();
+      const snapshot = extractElementSnapshot(element);
+      const inserted = this.insertSnapshot(snapshot);
+      if (inserted) {
+        this.emitAnchor({
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          width: rect.width,
+          height: rect.height,
+        });
+        this.emitToast(
+          options.keepActive
+            ? `已插入 <${snapshot.tagName}>，按住 Ctrl 可继续多选`
+            : `已插入 <${snapshot.tagName}> 元素`,
+          'success',
+        );
+      }
+    } catch (error) {
+      this.emitToast(error instanceof Error ? error.message : '元素信息提取失败', 'error');
+    } finally {
+      if (!options.keepActive) {
+        this.setMode('editing');
+      } else {
+        // Ctrl 多选期间也保持编辑器焦点：picker 会阻止页面元素的默认聚焦行为，
+        // 继续点击不会打断输入。
+        this.focusEditorSoon();
+      }
+    }
+  }
+
+  private emitAnchor(anchor: PickAnchor): void {
+    for (const listener of this.anchorListeners) {
+      listener(anchor);
+    }
+  }
+
+  /** 让输入框获得焦点（延后到当前点击事件处理完成） */
+  private focusEditorSoon(): void {
+    const focusNow = () => {
+      if (this.modeValue === 'hidden') return;
+      const editor = this.editor;
+      if (!editor || editor.isDestroyed) return;
+      // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
+      editor.commands.focus(null, { scrollIntoView: false });
+      this.ensureEditorFocus(editor);
+    };
+
+    setTimeout(() => {
+      const editor = this.editor;
+      if (!editor || editor.isDestroyed) return;
+      // 输入法正在上屏时不抢焦点，等 composition 结束后再聚焦，避免打断组合输入
+      if (editor.view.composing) {
+        editor.view.dom.addEventListener('compositionend', focusNow, { once: true });
+        return;
+      }
+      focusNow();
+    }, 0);
+  }
+
+  /**
+   * Tiptap 的 focus 命令依赖 requestAnimationFrame，页面被遮挡或切到后台时
+   * rAF 可能被节流而不执行，导致点选元素后输入框丢失焦点。
+   * 这里延迟一小段时间检查一次，仍未聚焦时直接调用 view.focus() 兜底。
+   */
+  private ensureEditorFocus(editor: Editor): void {
+    setTimeout(() => {
+      if (this.modeValue === 'hidden') return;
+      const current = this.editor;
+      if (!current || current.isDestroyed || current !== editor) return;
+      if (!current.view.hasFocus()) {
+        current.view.focus();
+      }
+    }, 60);
+  }
+
+  private handleKeyDown = (event: KeyboardEvent): void => {
+    if (!event.altKey || !event.shiftKey || event.code !== 'KeyX') return;
+    // 快捷键不得影响编辑器内部输入
+    if (this.pluginHost) {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+      if (path.includes(this.pluginHost)) return;
+    }
+    if (this.modeValue === 'hidden') return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.togglePicking();
+  };
+
+  private emit(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+}

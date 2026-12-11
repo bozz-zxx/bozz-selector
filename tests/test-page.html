@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Visual Prompt Builder 测试页</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 32px 24px 120px;
+        font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+          sans-serif;
+        background: #f5f6f8;
+        color: #1f2937;
+      }
+      header {
+        max-width: 760px;
+        margin: 0 auto 24px;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 0 0 8px;
+      }
+      .intro {
+        color: #6b7280;
+        font-size: 14px;
+        margin: 0;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .card {
+        background: #ffffff;
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: 18px 20px;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+      }
+      .card h2 {
+        font-size: 14px;
+        margin: 0 0 12px;
+        color: #374151;
+      }
+      button {
+        font: inherit;
+        padding: 8px 16px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        cursor: pointer;
+        margin-right: 8px;
+        margin-bottom: 6px;
+        transition: filter 0.15s ease;
+      }
+      button:hover {
+        filter: brightness(0.96);
+      }
+      .login-btn {
+        background: #2563eb;
+        color: #ffffff;
+      }
+      .register-btn {
+        background: #16a34a;
+        color: #ffffff;
+      }
+      .danger {
+        background: #fee2e2;
+        color: #b91c1c;
+        border-color: #fecaca;
+      }
+      .doc-link {
+        color: #2563eb;
+      }
+      .level-1 {
+        background: #f0f9ff;
+        padding: 16px;
+        border-radius: 8px;
+      }
+      .level-2 {
+        background: #e0f2fe;
+        padding: 16px;
+        border-radius: 8px;
+      }
+      .level-3 {
+        background: #bae6fd;
+        padding: 16px;
+        border-radius: 8px;
+      }
+      .deep-text {
+        font-weight: 600;
+        color: #075985;
+      }
+      .dynamic-item {
+        display: inline-block;
+        margin: 6px 6px 0 0;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #ede9fe;
+        color: #6d28d9;
+        font-size: 13px;
+      }
+      .long-content {
+        max-height: 260px;
+        overflow: auto;
+        font-size: 12px;
+        color: #4b5563;
+      }
+      .long-content div {
+        border-left: 2px solid #e5e7eb;
+        padding-left: 8px;
+        margin-top: 4px;
+      }
+      .svg-wrapper {
+        display: inline-flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .svg-label {
+        font-size: 13px;
+        color: #6b7280;
+      }
+      img {
+        display: block;
+        border-radius: 8px;
+        border: 1px solid #e5e7eb;
+        margin-top: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Visual Prompt Builder 测试页</h1>
+      <p class="intro">
+        用于验证元素高亮、信息提取、元素引用插入、内容持久化与提示词导出的完整流程。
+      </p>
+    </header>
+
+    <main>
+      <section class="card" id="buttons-section">
+        <h2>1. 按钮</h2>
+        <button class="login-btn" type="button">登录</button>
+        <button class="register-btn" type="button">注册</button>
+        <button id="danger-btn" class="danger" type="button" data-testid="delete-account">
+          删除账号
+        </button>
+      </section>
+
+      <section class="card" id="forms-section">
+        <h2>2. 表单（验证选择模式不会触发表单行为）</h2>
+        <form id="signup-form" action="#submitted">
+          <input
+            id="email-input"
+            name="email"
+            type="email"
+            placeholder="邮箱地址"
+            style="padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; margin-right: 8px"
+          />
+          <button class="register-btn" type="submit">提交表单</button>
+        </form>
+        <p id="form-status" class="svg-label" style="margin-top: 10px"></p>
+      </section>
+
+      <section class="card" id="links-section">
+        <h2>3. 链接与图片</h2>
+        <p>
+          <a href="https://example.com" class="doc-link" target="_blank" rel="noreferrer">
+            示例链接（进入选择模式后点击不应跳转）
+          </a>
+        </p>
+        <img
+          src="data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='100'%3E%3Crect width='160' height='100' fill='%23dbeafe'/%3E%3Ccircle cx='80' cy='50' r='28' fill='%232563eb'/%3E%3C/svg%3E"
+          alt="示例图片"
+          width="160"
+          height="100"
+        />
+      </section>
+
+      <section class="card" id="nested-section">
+        <h2>4. 多层嵌套</h2>
+        <div class="level-1">
+          第一层
+          <div class="level-2">
+            第二层
+            <div class="level-3">
+              第三层
+              <span class="deep-text">深层嵌套文本</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="svg-section">
+        <h2>5. SVG 图标</h2>
+        <div class="svg-wrapper">
+          <svg
+            width="48"
+            height="48"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#2563eb"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            class="icon-star"
+            aria-hidden="true"
+          >
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+          <span class="svg-label">星形 SVG 图标（无 innerText）</span>
+        </div>
+      </section>
+
+      <section class="card" id="dynamic-section">
+        <h2>6. 动态生成的 DOM</h2>
+        <button id="add-item" class="register-btn" type="button">添加动态元素</button>
+        <p id="dynamic-list"></p>
+      </section>
+
+      <section class="card" id="long-section">
+        <h2>7. 很长很深的 HTML 元素</h2>
+        <div class="long-content" id="long-content"></div>
+      </section>
+    </main>
+
+    <script>
+      // 动态 DOM
+      let counter = 0;
+      const list = document.getElementById('dynamic-list');
+      document.getElementById('add-item').addEventListener('click', () => {
+        counter += 1;
+        const item = document.createElement('span');
+        item.className = 'dynamic-item';
+        item.id = `dynamic-item-${counter}`;
+        item.textContent = `动态元素 ${counter}`;
+        list.appendChild(item);
+      });
+
+      // 表单提交时做提示，方便确认选择模式下不会触发
+      document.getElementById('signup-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.getElementById('form-status').textContent = '表单已提交（说明选择模式未成功拦截）';
+      });
+
+      // 生成深层嵌套、超长 HTML
+      const longContent = document.getElementById('long-content');
+      let current = longContent;
+      for (let depth = 1; depth <= 14; depth += 1) {
+        const node = document.createElement('div');
+        node.className = `depth-${depth}`;
+        node.dataset.depth = String(depth);
+        node.appendChild(document.createTextNode(`第 ${depth} 层内容。`));
+        current.appendChild(node);
+        current = node;
+      }
+      const tail = document.createElement('div');
+      tail.textContent = '这一段位于最深层，用于验证深度截断逻辑。'.repeat(20);
+      current.appendChild(tail);
+    </script>
+  </body>
+</html>
