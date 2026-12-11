@@ -1,0 +1,90 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## 项目概览
+
+Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）：向任意普通网页注入 Shadow DOM 悬浮编辑器，用户点选 DOM 元素后自动提取结构、文本、选择器与关键样式，与手写文字混排成提示词并一键复制。扩展不发起任何网络请求，所有数据仅保存在本地 `chrome.storage.local`。
+
+技术栈：WXT 0.21 · React 18 · TypeScript（strict）· Tailwind CSS 4 · Tiptap 2（ProseMirror）· Vitest + happy-dom。
+
+## 常用命令
+
+- `npm install`：安装依赖；`postinstall` 会自动执行 `wxt prepare` 生成 `.wxt/`（package.json）。要求 Node.js ≥ 20（README）。
+- `npm run dev`：WXT 开发模式，自动启动 Chrome 并加载扩展、热更新（package.json `dev: wxt`；README）。`npm run dev:edge` 使用 Edge（`wxt -b edge`）。
+- `npm run build`：生产构建，产物在 `.output/chrome-mv3`（package.json `build: wxt build`；已实测通过）。`npm run build:edge` 构建 Edge 版本，`npm run zip` 打包（package.json）。
+- `npm run compile`：`tsc --noEmit` 类型检查（package.json；已实测通过）。它依赖 `.wxt/tsconfig.json`，若 `.wxt` 缺失需先执行 `npx wxt prepare`。
+- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 7 个文件、66 个用例全部通过）。
+- `npx vitest run tests/positioning.test.ts`：只运行单个测试文件（已实测）。
+- `npm run test:page`：启动本地静态服务器并在 `http://127.0.0.1:4173/test-page.html` 提供手动测试页（package.json、scripts/serve-test-page.mjs；README）。
+- `npm run icons`：重新生成 `public/icon/*.png`（package.json、scripts/generate-icons.mjs）。
+
+仓库没有 lint 脚本，也没有 ESLint/Prettier 配置文件；静态检查以 `npm run compile` 为准。
+
+## 架构总览
+
+### 三个入口与消息流
+
+- `entrypoints/background.ts`：MV3 background，只做消息路由。监听运行时消息，把 `CommandMessage`（`{ type: 'vpb:command', command }`）转发给当前活动标签页的 content script，失败时返回中文错误（无活动标签页、页面不支持注入等）。
+- `entrypoints/popup/`：React Popup。挂载时自动发送 `open` 命令，界面按钮发送 `open` / `start-picking` / `close` / `clear`。它只负责发命令和展示 `CommandResponse`（`{ ok, mode?, error? }`），不直接接触页面或编辑器实例。
+- `entrypoints/content/index.ts`：content script 入口，`matches: ['<all_urls>']`、`runAt: 'document_idle'`、`cssInjectionMode: 'ui'`。通过 `createShadowRootUi` 创建宿主 `<visual-prompt-builder-root>`（anchor body、`isolateEvents: true`），在其中挂载 React 编辑器，并把收到的命令转交给 `AppController`。`pagehide` 时退出选择模式。
+
+### 状态机与控制器
+
+`entrypoints/content/app-controller.ts` 的 `AppController` 是单个标签页内的唯一状态源：
+
+- 模式为 `'hidden' | 'editing' | 'selecting'`，通过 `subscribe` / `getModeSnapshot` 供 React 的 `useSyncExternalStore` 订阅。
+- `setMode` 同时驱动 `ElementPicker` 的 `start()` / `stop()`、编辑器自动聚焦和订阅者通知；进入 `selecting` 与 `editing` 都会聚焦输入框。
+- 编辑器实例通过 `attachEditor` / `detachEditor` 注册，插入元素、清空、聚焦都经由 controller。
+- 快捷键 `Alt + Shift + X`（判断 `event.code === 'KeyX'`）只在非 hidden 状态生效，且 `composedPath()` 包含插件宿主时直接忽略，避免干扰编辑器内输入。
+
+### 编辑器数据模型（核心）
+
+编辑器是 Tiptap 文档，唯一自定义节点 `elementBlock`（`entrypoints/content/editor/extensions/ElementBlock.ts`）是**行内原子节点**，完整 `ElementSnapshot` 存在节点 `attrs.snapshot` 中，React NodeView `ElementTag` 只渲染彩色标签。
+
+- 插入逻辑在 `AppController.insertSnapshot`：始终追加到文档末尾，插入 `[elementBlock, 零宽空格文本节点]`，再执行 `setTextSelection(appendAt + 2)`。标签和零宽空格各占 1 个位置，改节点结构时必须同步这段偏移计算。
+- 零宽空格（`ZERO_WIDTH_SPACE`，`core/constants.ts`）是中文输入法的组合锚点；导出、复制和字数统计都会过滤它。
+- 标签上显示的编号不是存储数据，而是 `style.css` 里的 CSS counter（`.vpb-element-tag`）按文档顺序生成；删除标签后自动重排。导出时 `buildPromptText` 再按文档顺序重新编号（`【元素 N】`）。
+- 导出与复制：`core/prompt-builder.ts` 的 `buildPromptText` 按显示顺序遍历顶层 block 的行内内容，混排文字与元素块；`buildCopyText` 在开头加 `页面路径: <pathname+search>`；超过 `MAX_PROMPT_LENGTH`（60000）截断。
+- 持久化和复制都以 `editor.getJSON()` 为准。`ElementBlock` 的 `renderHTML` 只输出占位 `span[data-element-block]`，`parseHTML` 不恢复 snapshot，因此 `editor.getHTML()` 不能还原元素数据。
+
+### 元素选择与快照提取
+
+- `picker/element-picker.ts`：类似 DevTools Inspect。在 document 捕获阶段注册 `mousemove`、`mousedown`、`mouseup`、`pointerdown`、`pointerup`、`click`、`keydown`，并监听 window 的 `scroll`（捕获）/ `resize`。选择模式下拦截页面默认行为（click 额外调用 `stopImmediatePropagation`），防止链接跳转、表单提交等误触。
+- 目标元素通过 `composedPath()[0]` 解析，因此能穿透 open shadow root；`composedPath()` 包含插件宿主的事件会被忽略。`Ctrl` / `Cmd` 状态在按下阶段记录（`modifierPressed`），点击时决定 `keepActive`，实现连续多选而不退出；`Esc` 取消。
+- 高亮层 `picker/highlight-layer.ts` 用独立的 fixed 定位 div（`data-vpb-highlight`）绘制，不修改目标元素任何样式。
+- 提取链路：`extractor/selector-generator.ts` 按「唯一 id → 稳定 data 属性 → 语义 class → 祖先路径」生成选择器（`CSS.escape`、噪音 class 过滤、最多 12 层、`getRootNode()` 限定作用域）；`extractor/dom-extractor.ts` 生成快照并截断（HTML 3000 字符 / 6 层、文本 500 字符，剔除 `script`/`noscript`）；`extractor/style-extractor.ts` 按 `STYLE_PROPERTIES` 白名单读取 `getComputedStyle`。
+
+### 存储与页面隔离
+
+`core/storage.ts` 统一封装 `wxt/browser` 的 `storage.local`：
+
+- 编辑内容按 `origin + pathname` 隔离（忽略 query 与 hash），键为 `vpb:content:<pageKey>`；窗口状态是全局键 `vpb:window-state:v4`（版本后缀用于废弃旧尺寸数据）。
+- 内容保存防抖 400ms（`pagehide` 时 flush），窗口状态防抖 300ms。
+- 复制内容里的页面路径使用 `pathname + search`，与存储键忽略 query 是有意不同的。
+- 所有读取都做结构校验并吞掉异常；存储失败不应打断编辑流程。
+
+### 布局与定位
+
+- 尺寸、间距、z-index 等常量集中在 `core/constants.ts`（输入框默认 400×56、圆角 12、层级 `2147483647` / `2147483646` 等）。
+- `editor/positioning.ts` 的 `computeAnchoredPosition` 是纯函数：优先放在元素下方（用 `top`），空间不足翻转到上方（用 `bottom`，内容增高时向上扩展），水平居中并夹紧在视口内。
+- `editor/App.tsx` 负责窗口：用 `ResizeObserver` 测量编辑区高度，胶囊高度取「用户设定最小高度」与「内容高度 + padding」的较大值，限制在 56px 到视口 85% 之间；折叠高度 44px。插入元素后通过 rAF + 80ms 定时器兜底应用锚点位置（后台标签页 rAF 可能被节流）；用户手动拖动或视口 resize 后清除锚点，回退到保存位置；拖动顶部边缘调整高度时锚点仍然生效。
+
+## 关键约定与易踩的坑
+
+1. **保持 Shadow DOM 边界**：content 侧样式只写在 `entrypoints/content/editor/style.css`（由 `mount.tsx` 引入，WXT 以 `cssInjectionMode: 'ui'` 注入 shadow root），不要添加会作用到宿主页面的全局样式。任何 document/window 级监听都要用 `composedPath()` 判断插件宿主并忽略插件内部事件，参考 `ElementPicker.pathContainsPlugin` 与 `AppController.handleKeyDown`。
+2. **ElementBlock 是数据载体**：快照必须保持 JSON 可序列化；不要依赖 `getHTML()` 持久化。修改节点定义时，同步检查 `buildPromptText`、`countElementBlocks` / `countTextCharacters`、插入时的位置偏移、`Editor.tsx` 的统计和 `style.css` 的 counter。
+3. **不要改动标签的不可选中语义**：`ElementBlock` 的 `selectable: false` / `draggable: false`，以及用 CSS counter 而非在 NodeView 中订阅 transaction 生成编号，都是为了不破坏中文输入法组合与 ProseMirror 选区；标签旁的零宽空格也不能删。
+4. **Schema 是刻意压平的**：`Editor.tsx` 禁用了 StarterKit 的 heading、列表、引用、代码块、行内样式等节点。`buildPromptText` 只遍历顶层 block 的行内内容；若要启用嵌套块节点（列表、引用等），必须先扩展导出逻辑，否则嵌套块中的文字会被无分隔地直接拼接、丢失块级结构。
+5. **内容加载完成前不要保存**：`Editor.tsx` 用 `loadedRef` 阻止恢复完成前的 `onUpdate` 触发保存，否则会用空文档覆盖已存内容。新增存储键时保持版本化命名，并校验 `doc.type === 'doc'`。
+6. **聚焦逻辑有输入法与节流兜底**：`focusEditorSoon` 在 `editor.view.composing` 时等待 `compositionend`，`ensureEditorFocus` 在 60ms 后兜底调用 `view.focus()`（Tiptap 的 focus 依赖 rAF，后台页可能不执行）。重构聚焦时保留这两处。
+7. **选择模式的捕获监听优先级很高**：picker 的捕获阶段监听会拦截页面事件，期间新增的全局 click/mousedown 逻辑可能收不到事件。扩展选择交互应接入 `ElementPicker` / `AppController`，不要另起一套 document 监听。
+8. **统一使用 `wxt/browser`**：浏览器 API 从 `wxt/browser` 导入（测试也是 mock 这个模块），不要直接用 `chrome.*`。源码统一使用相对路径导入，虽然生成的 `.wxt/tsconfig.json` 提供 `@` 别名，但现有代码未使用。
+9. **已知能力边界**：不支持跨 iframe 选择元素，也不支持跨 shadow 边界定位；选择器只在元素所在 root 内保证唯一。目标元素在选中瞬间被移除时会抛错并提示，而不是崩溃（README、提取器实现）。
+10. **权限与注入范围**：manifest 使用 `storage`、`activeTab` 和 `<all_urls>` host 权限（wxt.config.ts）。浏览器内部页面和扩展商店无法注入 content script，background 会返回友好错误；不要假设所有标签页都能响应命令。
+
+## 测试约定
+
+- Vitest 配置在 `vitest.config.ts`：`environment: 'happy-dom'`，只收集 `tests/**/*.test.ts`，没有 setup 文件；测试通过相对路径直接导入源码。
+- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移与聚焦时序；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
+- happy-dom 没有真实布局，`getBoundingClientRect` 等需要按用例手动 stub。新增测试放在 `tests/` 下并以 `.test.ts` 结尾。
