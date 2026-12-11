@@ -3,7 +3,7 @@ import { Schema } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { describe, expect, it, vi } from 'vitest';
 import { AppController, type PickAnchor } from '../entrypoints/content/app-controller';
-import type { ElementSnapshot } from '../core/types';
+import type { ElementSnapshot, ShortcutConfig } from '../core/types';
 
 function createPickerStub() {
   return {
@@ -98,6 +98,25 @@ function pressShortcut(): KeyboardEvent {
   return event;
 }
 
+function pressKeys(init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    ...init,
+  });
+  (document.body ?? document).dispatchEvent(event);
+  return event;
+}
+
+const CUSTOM_SHORTCUT: ShortcutConfig = {
+  code: 'KeyK',
+  ctrl: true,
+  alt: true,
+  shift: false,
+  meta: false,
+};
+
 describe('AppController 状态机', () => {
   it('按 hidden -> editing -> selecting -> editing -> hidden 转换，并同步 picker', () => {
     const picker = createPickerStub();
@@ -179,12 +198,14 @@ describe('AppController 状态机', () => {
 });
 
 describe('AppController 快捷键', () => {
-  it('hidden 状态下 Alt+Shift+X 不响应', () => {
-    const controller = new AppController({ picker: createPickerStub() });
+  it('hidden 状态下按下默认快捷键直接进入 selecting', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker });
     try {
       const event = pressShortcut();
-      expect(controller.mode).toBe('hidden');
-      expect(event.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('selecting');
+      expect(picker.start).toHaveBeenCalledTimes(1);
+      expect(event.defaultPrevented).toBe(true);
     } finally {
       controller.destroy();
     }
@@ -207,6 +228,112 @@ describe('AppController 快捷键', () => {
       expect(picker.stop).toHaveBeenCalledTimes(1);
     } finally {
       controller.destroy();
+    }
+  });
+
+  it('使用传入的自定义快捷键，默认组合不再触发', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker, shortcut: CUSTOM_SHORTCUT });
+    try {
+      const defaultEvent = pressShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(defaultEvent.defaultPrevented).toBe(false);
+
+      const customEvent = pressKeys({
+        code: 'KeyK',
+        key: 'k',
+        ctrlKey: true,
+        altKey: true,
+      });
+      expect(customEvent.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('selecting');
+      expect(picker.start).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('setShortcut 后立即换用新快捷键', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    try {
+      controller.setShortcut(CUSTOM_SHORTCUT);
+
+      const oldEvent = pressShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(oldEvent.defaultPrevented).toBe(false);
+
+      pressKeys({ code: 'KeyK', key: 'k', ctrlKey: true, altKey: true });
+      expect(controller.mode).toBe('selecting');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('长按重复事件不会反复切换模式', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    try {
+      controller.open();
+      const event = pressKeys({
+        code: 'KeyX',
+        key: 'X',
+        altKey: true,
+        shiftKey: true,
+        repeat: true,
+      });
+      expect(controller.mode).toBe('editing');
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('输入法组合期间不触发快捷键', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    try {
+      controller.open();
+      const event = pressKeys({
+        code: 'KeyX',
+        key: 'X',
+        altKey: true,
+        shiftKey: true,
+        isComposing: true,
+      });
+      expect(controller.mode).toBe('editing');
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('编辑器内聚焦时快捷键仍然生效', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('button');
+    shadow.appendChild(inner);
+    try {
+      controller.attachPluginHost(host);
+      controller.open();
+
+      const event = new KeyboardEvent('keydown', {
+        code: 'KeyX',
+        key: 'X',
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      inner.dispatchEvent(event);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('selecting');
+      expect(picker.start).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.destroy();
+      host.remove();
     }
   });
 });

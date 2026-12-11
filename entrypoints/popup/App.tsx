@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import type { AppMode, CommandResponse, ExtensionCommand } from '../../core/types';
 import { PRODUCT_NAME } from '../../core/constants';
+import { DEFAULT_SHORTCUT, formatShortcut, isMacPlatform } from '../../core/shortcut';
+import { loadShortcutConfig } from '../../core/storage';
+import type { AppMode, CommandResponse, ExtensionCommand } from '../../core/types';
 
 const modeLabels: Record<AppMode, string> = {
   hidden: '已关闭',
@@ -36,6 +38,9 @@ export function App() {
   const [message, setMessage] = useState('正在连接当前页面…');
   const [tone, setTone] = useState<'idle' | 'success' | 'error'>('idle');
   const [busy, setBusy] = useState(false);
+  const [shortcutLabel, setShortcutLabel] = useState(() =>
+    formatShortcut(DEFAULT_SHORTCUT, isMacPlatform()),
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +60,28 @@ export function App() {
       cancelled = true;
     };
   }, []);
+
+  // 展示当前生效的快捷键（默认 Alt + Shift + X）
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const stored = await loadShortcutConfig();
+      if (cancelled) return;
+      setShortcutLabel(formatShortcut(stored ?? DEFAULT_SHORTCUT, isMacPlatform()));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const openShortcutSettings = async () => {
+    try {
+      await browser.runtime.openOptionsPage();
+    } catch {
+      setMessage('无法打开快捷键设置页面，请从扩展详情页进入。');
+      setTone('error');
+    }
+  };
 
   const run = async (command: ExtensionCommand) => {
     if (busy) return;
@@ -130,8 +157,15 @@ export function App() {
         {message}
       </div>
 
-      <footer className="mt-2.5 text-[10.5px] text-neutral-600">
-        快捷键 Alt + Shift + X：在编辑和选择模式之间切换
+      <footer className="mt-2.5 flex items-center justify-between gap-2 text-[10.5px] text-neutral-600">
+        <span className="truncate">快捷键 {shortcutLabel}：选择页面元素</span>
+        <button
+          type="button"
+          onClick={() => void openShortcutSettings()}
+          className="shrink-0 text-sky-500 transition-colors hover:text-sky-400"
+        >
+          快捷键设置
+        </button>
       </footer>
     </main>
   );

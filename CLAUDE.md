@@ -23,11 +23,12 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 ## 架构总览
 
-### 三个入口与消息流
+### 入口与消息流
 
 - `entrypoints/background.ts`：MV3 background，只做消息路由。监听运行时消息，把 `CommandMessage`（`{ type: 'vpb:command', command }`）转发给当前活动标签页的 content script，失败时返回中文错误（无活动标签页、页面不支持注入等）。
-- `entrypoints/popup/`：React Popup。挂载时自动发送 `open` 命令，界面按钮发送 `open` / `start-picking` / `close` / `clear`。它只负责发命令和展示 `CommandResponse`（`{ ok, mode?, error? }`），不直接接触页面或编辑器实例。
-- `entrypoints/content/index.ts`：content script 入口，`matches: ['<all_urls>']`、`runAt: 'document_idle'`、`cssInjectionMode: 'ui'`。通过 `createShadowRootUi` 创建宿主 `<visual-prompt-builder-root>`（anchor body、`isolateEvents: true`），在其中挂载 React 编辑器，并把收到的命令转交给 `AppController`。`pagehide` 时退出选择模式。
+- `entrypoints/popup/`：React Popup。挂载时自动发送 `open` 命令，界面按钮发送 `open` / `start-picking` / `close` / `clear`。它只负责发命令和展示 `CommandResponse`（`{ ok, mode?, error? }`），不直接接触页面或编辑器实例；底部展示当前快捷键并提供 `runtime.openOptionsPage()` 入口。
+- `entrypoints/options/`：React 快捷键设置页。读取并保存 `vpb:shortcut:v1`，支持录制、保存、恢复默认；content script 通过 `storage.onChanged` 即时换用新配置。
+- `entrypoints/content/index.ts`：content script 入口，`matches: ['<all_urls>']`、`runAt: 'document_idle'`、`cssInjectionMode: 'ui'`。通过 `createShadowRootUi` 创建宿主 `<visual-prompt-builder-root>`（anchor body、`isolateEvents: true`），在其中挂载 React 编辑器，并把收到的命令转交给 `AppController`。启动时先读取快捷键配置，`pagehide` 时退出选择模式。
 
 ### 状态机与控制器
 
@@ -36,7 +37,8 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - 模式为 `'hidden' | 'editing' | 'selecting'`，通过 `subscribe` / `getModeSnapshot` 供 React 的 `useSyncExternalStore` 订阅。
 - `setMode` 同时驱动 `ElementPicker` 的 `start()` / `stop()`、编辑器自动聚焦和订阅者通知；进入 `selecting` 与 `editing` 都会聚焦输入框。
 - 编辑器实例通过 `attachEditor` / `detachEditor` 注册，插入元素、清空、聚焦都经由 controller。
-- 快捷键 `Alt + Shift + X`（判断 `event.code === 'KeyX'`）只在非 hidden 状态生效，且 `composedPath()` 包含插件宿主时直接忽略，避免干扰编辑器内输入。
+- 快捷键默认 `Alt + Shift + X`，可在 options 设置页配置（存储键 `vpb:shortcut:v1`，非法值回退默认）。`AppController` 在 `document` 捕获阶段用 `core/shortcut.ts` 的 `matchesShortcut` 精确匹配 `event.code` 与修饰键，忽略 `repeat` 与 `isComposing`；hidden 时直接 `startPicking()`，editing/selecting 之间切换。
+- 快捷键允许在编辑器聚焦时触发（不再按 `composedPath()` 过滤插件宿主）：进入选择模式后编辑器会自动聚焦，若继续过滤会导致再按无法切回编辑；输入法组合期由 `isComposing` 拦截，录制页也会拒绝 Ctrl/Cmd + C/V/X/Z/A 等常用编辑组合。
 
 ### 编辑器数据模型（核心）
 
@@ -59,7 +61,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 `core/storage.ts` 统一封装 `wxt/browser` 的 `storage.local`：
 
-- 编辑内容按 `origin + pathname` 隔离（忽略 query 与 hash），键为 `vpb:content:<pageKey>`；窗口状态是全局键 `vpb:window-state:v4`（版本后缀用于废弃旧尺寸数据）。
+- 编辑内容按 `origin + pathname` 隔离（忽略 query 与 hash），键为 `vpb:content:<pageKey>`；窗口状态是全局键 `vpb:window-state:v4`（版本后缀用于废弃旧尺寸数据）；快捷键配置是全局键 `vpb:shortcut:v1`。
 - 内容保存防抖 400ms（`pagehide` 时 flush），窗口状态防抖 300ms。
 - 复制内容里的页面路径使用 `pathname + search`，与存储键忽略 query 是有意不同的。
 - 所有读取都做结构校验并吞掉异常；存储失败不应打断编辑流程。
@@ -72,7 +74,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 ## 关键约定与易踩的坑
 
-1. **保持 Shadow DOM 边界**：content 侧样式只写在 `entrypoints/content/editor/style.css`（由 `mount.tsx` 引入，WXT 以 `cssInjectionMode: 'ui'` 注入 shadow root），不要添加会作用到宿主页面的全局样式。任何 document/window 级监听都要用 `composedPath()` 判断插件宿主并忽略插件内部事件，参考 `ElementPicker.pathContainsPlugin` 与 `AppController.handleKeyDown`。
+1. **保持 Shadow DOM 边界**：content 侧样式只写在 `entrypoints/content/editor/style.css`（由 `mount.tsx` 引入，WXT 以 `cssInjectionMode: 'ui'` 注入 shadow root），不要添加会作用到宿主页面的全局样式。任何 document/window 级监听都要用 `composedPath()` 判断插件宿主并忽略插件内部事件，参考 `ElementPicker.pathContainsPlugin`。`AppController` 的快捷键是唯一例外：它需要在编辑器聚焦时也能切换选择模式，靠 `isComposing` 与录制页的编辑组合黑名单兜底。
 2. **ElementBlock 是数据载体**：快照必须保持 JSON 可序列化；不要依赖 `getHTML()` 持久化。修改节点定义时，同步检查 `buildPromptText`、`countElementBlocks` / `countTextCharacters`、插入时的位置偏移、`Editor.tsx` 的统计和 `style.css` 的 counter。
 3. **不要改动标签的不可选中语义**：`ElementBlock` 的 `selectable: false` / `draggable: false`，以及用 CSS counter 而非在 NodeView 中订阅 transaction 生成编号，都是为了不破坏中文输入法组合与 ProseMirror 选区；标签旁的零宽空格也不能删。
 4. **Schema 是刻意压平的**：`Editor.tsx` 禁用了 StarterKit 的 heading、列表、引用、代码块、行内样式等节点。`buildPromptText` 只遍历顶层 block 的行内内容；若要启用嵌套块节点（列表、引用等），必须先扩展导出逻辑，否则嵌套块中的文字会被无分隔地直接拼接、丢失块级结构。
@@ -86,5 +88,5 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 ## 测试约定
 
 - Vitest 配置在 `vitest.config.ts`：`environment: 'happy-dom'`，只收集 `tests/**/*.test.ts`，没有 setup 文件；测试通过相对路径直接导入源码。
-- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移与聚焦时序；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
+- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移与聚焦时序；`tests/shortcut.test.ts` 覆盖快捷键匹配、校验、录制提取、格式化与保留组合；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
 - happy-dom 没有真实布局，`getBoundingClientRect` 等需要按用例手动 stub。新增测试放在 `tests/` 下并以 `.test.ts` 结尾。

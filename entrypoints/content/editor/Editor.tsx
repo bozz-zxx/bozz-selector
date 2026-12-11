@@ -165,7 +165,7 @@ export function EditorWindow({
     <button
       type="button"
       onClick={() => controller.togglePicking()}
-      title="选择页面元素（Alt+Shift+X）"
+      title="选择页面元素"
       aria-label="选择页面元素"
       className={[
         'flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors',

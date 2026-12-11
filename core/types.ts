@@ -58,6 +58,16 @@ export interface StoredEditorContent {
   updatedAt: number;
 }
 
+/** 进入元素选择模式的快捷键配置 */
+export interface ShortcutConfig {
+  /** KeyboardEvent.code，例如 KeyX、Digit1、F8 */
+  code: string;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+}
+
 /** background 与 popup / content script 之间的命令 */
 export type ExtensionCommand =
   | 'open'

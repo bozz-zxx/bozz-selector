@@ -1,6 +1,8 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
+import { DEFAULT_SHORTCUT, normalizeShortcut } from '../../core/shortcut';
+import { loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
 import type { CommandMessage, CommandResponse, ExtensionCommand } from '../../core/types';
 import { AppController } from './app-controller';
 import { mountEditor } from './editor/mount';
@@ -12,7 +14,24 @@ export default defineContentScript({
   cssInjectionMode: 'ui',
 
   async main(ctx) {
-    const controller = new AppController();
+    // 先读取快捷键配置再创建控制器，避免页面加载初期仍使用旧默认值
+    const shortcut = (await loadShortcutConfig()) ?? DEFAULT_SHORTCUT;
+    const controller = new AppController({ shortcut });
+
+    // 设置页保存后，已打开的页面通过 storage 变化立即换用新快捷键
+    const handleStorageChange = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string,
+    ): void => {
+      if (areaName !== 'local') return;
+      const change = changes[STORAGE_KEYS.shortcut];
+      if (!change) return;
+      controller.setShortcut(normalizeShortcut(change.newValue));
+    };
+    browser.storage.onChanged.addListener(handleStorageChange);
+    ctx.onInvalidated(() => {
+      browser.storage.onChanged.removeListener(handleStorageChange);
+    });
 
     const ui = await createShadowRootUi(ctx, {
       name: 'visual-prompt-builder-root',

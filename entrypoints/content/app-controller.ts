@@ -1,7 +1,14 @@
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { ZERO_WIDTH_SPACE } from '../../core/constants';
-import type { AppMode, ElementSnapshot, ToastMessage, ToastTone } from '../../core/types';
+import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
+import type {
+  AppMode,
+  ElementSnapshot,
+  ShortcutConfig,
+  ToastMessage,
+  ToastTone,
+} from '../../core/types';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
 
@@ -25,6 +32,8 @@ export interface PickAnchor {
 
 export interface AppControllerOptions {
   picker?: PickerLike;
+  /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
+  shortcut?: ShortcutConfig;
 }
 
 /**
@@ -38,10 +47,12 @@ export class AppController {
   private readonly anchorListeners = new Set<(anchor: PickAnchor) => void>();
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
+  private shortcut: ShortcutConfig;
   private readonly picker: PickerLike;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
 
   constructor(options: AppControllerOptions = {}) {
+    this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
     this.picker =
       options.picker ??
       new ElementPicker({
@@ -55,6 +66,11 @@ export class AppController {
 
   get mode(): AppMode {
     return this.modeValue;
+  }
+
+  /** 更新快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
+  setShortcut(shortcut: ShortcutConfig): void {
+    this.shortcut = normalizeShortcut(shortcut);
   }
 
   /** 供 useSyncExternalStore 使用，引用保持稳定 */
@@ -279,16 +295,23 @@ export class AppController {
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {
-    if (!event.altKey || !event.shiftKey || event.code !== 'KeyX') return;
-    // 快捷键不得影响编辑器内部输入
-    if (this.pluginHost) {
-      const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-      if (path.includes(this.pluginHost)) return;
-    }
-    if (this.modeValue === 'hidden') return;
+    // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
+    if (!matchesShortcut(event, this.shortcut)) return;
+
+    // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
+    // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
+    // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
     event.preventDefault();
     event.stopPropagation();
-    this.togglePicking();
+    event.stopImmediatePropagation();
+
+    if (this.modeValue === 'hidden') {
+      // 编辑器关闭时直接打开并进入选择模式
+      this.startPicking();
+    } else {
+      // editing <-> selecting
+      this.togglePicking();
+    }
   };
 
   private emit(): void {

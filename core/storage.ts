@@ -1,10 +1,13 @@
 import type { JSONContent } from '@tiptap/core';
 import { browser } from 'wxt/browser';
-import type { EditorWindowState, StoredEditorContent } from './types';
+import { isShortcutConfig } from './shortcut';
+import type { EditorWindowState, ShortcutConfig, StoredEditorContent } from './types';
 
 export const STORAGE_KEYS = {
   // v4：输入框整体缩小（400×56），避免沿用旧版保存的尺寸
   windowState: 'vpb:window-state:v4',
+  // v1：全局的元素选择快捷键配置
+  shortcut: 'vpb:shortcut:v1',
   contentPrefix: 'vpb:content:',
 } as const;
 
@@ -84,5 +87,43 @@ export async function saveWindowState(state: EditorWindowState): Promise<void> {
     await browser.storage.local.set({ [STORAGE_KEYS.windowState]: state });
   } catch {
     // ignore
+  }
+}
+
+/** 读取快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
+export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
+  try {
+    const key = STORAGE_KEYS.shortcut;
+    const result = await browser.storage.local.get(key);
+    const stored = result?.[key];
+    if (!isShortcutConfig(stored)) return null;
+    return {
+      code: stored.code,
+      ctrl: stored.ctrl,
+      alt: stored.alt,
+      shift: stored.shift,
+      meta: stored.meta,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 保存快捷键配置；返回是否成功，供设置页展示保存反馈 */
+export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  try {
+    if (!isShortcutConfig(config)) return false;
+    await browser.storage.local.set({
+      [STORAGE_KEYS.shortcut]: {
+        code: config.code,
+        ctrl: config.ctrl,
+        alt: config.alt,
+        shift: config.shift,
+        meta: config.meta,
+      },
+    });
+    return true;
+  } catch {
+    return false;
   }
 }

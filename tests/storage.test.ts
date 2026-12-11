@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('wxt/browser', () => ({
   browser: {
@@ -12,7 +12,24 @@ vi.mock('wxt/browser', () => ({
   },
 }));
 
-import { getContentStorageKey, getPageKey, STORAGE_KEYS } from '../core/storage';
+import { browser } from 'wxt/browser';
+import { DEFAULT_SHORTCUT } from '../core/shortcut';
+import {
+  getContentStorageKey,
+  getPageKey,
+  loadShortcutConfig,
+  saveShortcutConfig,
+  STORAGE_KEYS,
+} from '../core/storage';
+
+const storageLocal = browser.storage.local as unknown as {
+  get: ReturnType<typeof vi.fn>;
+  set: ReturnType<typeof vi.fn>;
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+});
 
 describe('getPageKey', () => {
   it('保留 origin 与 pathname，忽略 query 和 hash', () => {
@@ -41,5 +58,60 @@ describe('getContentStorageKey', () => {
     expect(getContentStorageKey('https://example.com/')).toBe(
       `${STORAGE_KEYS.contentPrefix}https://example.com/`,
     );
+  });
+});
+
+describe('loadShortcutConfig', () => {
+  it('读取合法配置', async () => {
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.shortcut]: DEFAULT_SHORTCUT });
+
+    await expect(loadShortcutConfig()).resolves.toEqual(DEFAULT_SHORTCUT);
+    expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.shortcut);
+  });
+
+  it('缺失时返回 null', async () => {
+    storageLocal.get.mockResolvedValue({});
+    await expect(loadShortcutConfig()).resolves.toBeNull();
+  });
+
+  it('非法配置返回 null', async () => {
+    storageLocal.get.mockResolvedValue({
+      [STORAGE_KEYS.shortcut]: {
+        code: 'Escape',
+        ctrl: true,
+        alt: false,
+        shift: false,
+        meta: false,
+      },
+    });
+    await expect(loadShortcutConfig()).resolves.toBeNull();
+  });
+
+  it('读取异常返回 null', async () => {
+    storageLocal.get.mockRejectedValue(new Error('boom'));
+    await expect(loadShortcutConfig()).resolves.toBeNull();
+  });
+});
+
+describe('saveShortcutConfig', () => {
+  it('写入合法配置并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveShortcutConfig(DEFAULT_SHORTCUT)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.shortcut]: DEFAULT_SHORTCUT,
+    });
+  });
+
+  it('非法配置不写入并返回 false', async () => {
+    const invalid = { ...DEFAULT_SHORTCUT, code: 'Escape' };
+
+    await expect(saveShortcutConfig(invalid)).resolves.toBe(false);
+    expect(storageLocal.set).not.toHaveBeenCalled();
+  });
+
+  it('写入异常返回 false', async () => {
+    storageLocal.set.mockRejectedValue(new Error('boom'));
+    await expect(saveShortcutConfig(DEFAULT_SHORTCUT)).resolves.toBe(false);
   });
 });
