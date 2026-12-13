@@ -241,7 +241,7 @@ describe('Popup UI 精简三按钮排版', () => {
 
     // 不包含已删除的调试按钮、冗长介绍文案及常驻绿色状态框
     const fullText = container.textContent ?? '';
-    expect(fullText).toContain('Visual Prompt');
+    expect(fullText).toContain('bozz-selector');
     expect(fullText).not.toContain('打开编辑器');
     expect(fullText).not.toContain('关闭编辑器');
     expect(fullText).not.toContain('清空提示词');

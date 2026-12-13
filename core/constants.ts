@@ -1,6 +1,6 @@
 import type { EditorWindowState } from './types';
 
-export const PRODUCT_NAME = 'Visual Prompt';
+export const PRODUCT_NAME = 'bozz-selector';
 
 /** 编辑器默认尺寸（px），小巧紧凑的圆角矩形输入框 */
 export const EDITOR_DEFAULT_WIDTH = 320;
