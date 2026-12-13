@@ -9,7 +9,7 @@ export default defineConfig({
   }),
   manifest: {
     name: 'Visual Prompt Builder',
-    description: '在网页中选择 DOM 元素，自动提取结构和样式，组合成完整的 AI 编程提示词。',
+    description: '在网页中选择 DOM 元素，自动提取结构与文本，组合成完整的 AI 编程提示词。',
     permissions: ['storage', 'activeTab'],
     host_permissions: ['<all_urls>'],
     action: {

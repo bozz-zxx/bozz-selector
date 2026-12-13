@@ -1,20 +1,7 @@
 import { HTML_MAX_DEPTH, HTML_MAX_LENGTH, TEXT_MAX_LENGTH } from '../../../core/constants';
+import { isCssResourceElement, stripCssAttributes } from '../../../core/html-sanitizer';
 import type { ElementSnapshot } from '../../../core/types';
 import { createId } from '../../../core/utils';
-import { generateSelector } from './selector-generator';
-import { extractComputedStyles } from './style-extractor';
-
-/** 兼容 SVG 元素的 className（SVGAnimatedString） */
-export function normalizeClassName(element: Element): string {
-  const raw = (element as Element & { className?: unknown }).className;
-  if (typeof raw === 'string') return raw.trim();
-  if (raw && typeof raw === 'object') {
-    const baseVal = (raw as { baseVal?: unknown }).baseVal;
-    if (typeof baseVal === 'string') return baseVal.trim();
-  }
-  const attribute = element.getAttribute('class');
-  return attribute ? attribute.trim() : '';
-}
 
 export function extractElementText(element: Element): string {
   let text = '';
@@ -34,7 +21,8 @@ export function extractElementText(element: Element): string {
 
 /**
  * 克隆元素并生成 HTML 字符串，同时限制最大长度与 DOM 深度。
- * 不执行任何脚本，script 标签内容会被忽略。
+ * 不执行任何脚本，剔除 script/noscript 与 CSS 资源节点，
+ * 并移除所有元素的 class/style 属性，避免把 CSS 信息带入快照。
  */
 export function extractElementHtml(element: Element): string {
   let budget = HTML_MAX_LENGTH;
@@ -62,9 +50,12 @@ export function extractElementHtml(element: Element): string {
 
     const elementNode = node as Element;
     const tag = elementNode.tagName.toLowerCase();
-    if (tag === 'script' || tag === 'noscript') return null;
+    if (tag === 'script' || tag === 'noscript' || isCssResourceElement(elementNode)) {
+      return null;
+    }
 
     const clone = elementNode.cloneNode(false) as Element;
+    stripCssAttributes(clone);
     if (level < HTML_MAX_DEPTH) {
       for (const child of Array.from(elementNode.childNodes)) {
         const childClone = cloneNode(child, level + 1);
@@ -90,16 +81,6 @@ export function extractElementHtml(element: Element): string {
   } catch {
     return '';
   }
-}
-
-export function describeParent(element: Element): string {
-  const parent = element.parentElement;
-  if (!parent) return '（无父元素）';
-  const tag = parent.tagName.toLowerCase();
-  const id = parent.id ? ` id="${parent.id}"` : '';
-  const className = normalizeClassName(parent);
-  const cls = className ? ` class="${className.slice(0, 80)}"` : '';
-  return `<${tag}${id}${cls}>`;
 }
 
 function getPageUrl(element: Element): string {
@@ -131,12 +112,8 @@ export function extractElementSnapshot(element: Element): ElementSnapshot {
     id: createId(),
     tagName: element.tagName.toLowerCase(),
     elementId: element.id || '',
-    className: normalizeClassName(element),
     text: extractElementText(element),
-    selector: generateSelector(element),
     html: extractElementHtml(element),
-    styles: extractComputedStyles(element),
-    parentInfo: describeParent(element),
     pageUrl: getPageUrl(element),
     pageTitle: getPageTitle(element),
     timestamp: Date.now(),

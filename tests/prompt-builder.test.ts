@@ -15,15 +15,8 @@ function makeSnapshot(overrides: Partial<ElementSnapshot> = {}): ElementSnapshot
     id: 'snap-1',
     tagName: 'button',
     elementId: 'login',
-    className: 'login-btn',
     text: '登录',
-    selector: '.login-btn',
-    html: '<button class="login-btn">登录</button>',
-    styles: {
-      'background-color': 'rgb(37, 99, 235)',
-      color: 'rgb(255, 255, 255)',
-    },
-    parentInfo: '<section class="card">',
+    html: '<button id="login" class="login-btn" style="color: red">登录</button>',
     pageUrl: 'https://example.com/login',
     pageTitle: '登录页',
     timestamp: 1700000000000,
@@ -44,23 +37,43 @@ function paragraph(...content: JSONContent[]): JSONContent {
 }
 
 describe('formatElementSnapshot', () => {
-  it('输出完整的元素引用格式', () => {
+  it('只输出标签、文本与清洗后的 HTML', () => {
     const text = formatElementSnapshot(makeSnapshot(), 1);
     expect(text).toContain('【元素 1】');
     expect(text).toContain('标签：button');
     expect(text).toContain('文本：登录');
-    expect(text).toContain('选择器：.login-btn');
     expect(text).toContain('HTML：');
-    expect(text).toContain('<button class="login-btn">登录</button>');
-    expect(text).toContain('关键样式：');
-    expect(text).toContain('background-color: rgb(37, 99, 235)');
+    expect(text).toContain('<button id="login">登录</button>');
+    expect(text).not.toContain('选择器');
+    expect(text).not.toContain('关键样式');
+    expect(text).not.toContain('class=');
+    expect(text).not.toContain('style=');
   });
 
-  it('没有文本和样式时给出合理占位', () => {
-    const text = formatElementSnapshot(makeSnapshot({ text: '', styles: {} }), 2);
+  it('没有文本时给出合理占位', () => {
+    const text = formatElementSnapshot(makeSnapshot({ text: '', html: '' }), 2);
     expect(text).toContain('【元素 2】');
     expect(text).toContain('文本：（无文本）');
-    expect(text).not.toContain('关键样式：');
+    expect(text).toContain('HTML：\n（无内容）');
+  });
+
+  it('历史快照中的 CSS 字段与 HTML 样式不会泄漏', () => {
+    const legacy = {
+      ...makeSnapshot(),
+      className: 'login-btn',
+      selector: '#login',
+      styles: { color: 'red' },
+      parentInfo: '<section class="card">',
+      html: '<button class="login-btn" style="color: red">登录</button><style>.x { color: red; }</style>',
+    } as unknown as ElementSnapshot;
+    const text = formatElementSnapshot(legacy, 3);
+    expect(text).toContain('<button>登录</button>');
+    expect(text).not.toContain('class=');
+    expect(text).not.toContain('style=');
+    expect(text).not.toContain('<style');
+    expect(text).not.toContain('color: red');
+    expect(text).not.toContain('选择器');
+    expect(text).not.toContain('关键样式');
   });
 });
 
@@ -71,7 +84,6 @@ describe('buildPromptText', () => {
       id: 'b',
       tagName: 'a',
       text: '注册',
-      selector: '.register-btn',
       html: '<a class="register-btn">注册</a>',
     });
 

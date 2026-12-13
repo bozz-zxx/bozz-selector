@@ -59,7 +59,7 @@ export function ElementTag({ node, deleteNode, selected }: NodeViewProps) {
         colorClass,
         selected ? 'ring-1 ring-sky-400/70' : '',
       ].join(' ')}
-      title={snapshot ? `${snapshot.selector}\n${snapshot.text || '（无文本）'}` : undefined}
+      title={snapshot ? snapshot.text || '（无文本）' : undefined}
       data-element-tag={tagName}
     >
       <span className="whitespace-nowrap">{tagName}</span>

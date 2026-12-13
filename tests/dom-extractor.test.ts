@@ -1,32 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  describeParent,
   extractElementHtml,
   extractElementSnapshot,
   extractElementText,
-  normalizeClassName,
 } from '../entrypoints/content/extractor/dom-extractor';
 import { HTML_MAX_LENGTH, TEXT_MAX_LENGTH } from '../core/constants';
 
 beforeEach(() => {
   document.body.innerHTML = '';
-});
-
-describe('normalizeClassName', () => {
-  it('处理普通字符串 class', () => {
-    const element = document.createElement('div');
-    element.className = '  card  active ';
-    expect(normalizeClassName(element)).toBe('card  active');
-  });
-
-  it('兼容 SVGAnimatedString 形式的 className', () => {
-    const fake = { className: { baseVal: 'icon-star' } } as unknown as Element;
-    expect(normalizeClassName(fake)).toBe('icon-star');
-  });
-
-  it('没有 class 时返回空字符串', () => {
-    expect(normalizeClassName(document.createElement('img'))).toBe('');
-  });
 });
 
 describe('extractElementText', () => {
@@ -60,6 +41,22 @@ describe('extractElementHtml', () => {
     expect(html).not.toContain('hacked');
   });
 
+  it('移除 class/style 属性并剔除 CSS 资源节点', () => {
+    const element = document.createElement('div');
+    element.innerHTML = [
+      '<style>.card { color: red; }</style>',
+      '<link rel="stylesheet" href="/theme.css">',
+      '<span id="title" class="card active" style="color: red" data-role="label">标题</span>',
+    ].join('');
+    const html = extractElementHtml(element);
+    expect(html).toContain('<span id="title" data-role="label">标题</span>');
+    expect(html).not.toContain('class=');
+    expect(html).not.toContain('style=');
+    expect(html).not.toContain('<style');
+    expect(html).not.toContain('theme.css');
+    expect(html).not.toContain('color: red');
+  });
+
   it('超过深度限制时截断并给出提示', () => {
     const root = document.createElement('div');
     let current = root;
@@ -83,36 +80,27 @@ describe('extractElementHtml', () => {
   });
 });
 
-describe('describeParent', () => {
-  it('描述父元素的标签、id 与 class', () => {
-    document.body.innerHTML = '<section id="card" class="card shadow"><button>登录</button></section>';
-    const button = document.querySelector('button')!;
-    expect(describeParent(button)).toBe('<section id="card" class="card shadow">');
-  });
-
-  it('没有父元素时给出占位', () => {
-    const detached = document.createElement('div');
-    expect(describeParent(detached)).toBe('（无父元素）');
-  });
-});
-
 describe('extractElementSnapshot', () => {
-  it('提取完整的元素快照', () => {
-    document.body.innerHTML = '<section class="card"><button id="login" class="login-btn">登录</button></section>';
+  it('提取结构与文本快照，不包含 CSS 字段', () => {
+    document.body.innerHTML =
+      '<section class="card"><button id="login" class="login-btn" style="color: red">登录</button></section>';
     const button = document.getElementById('login')!;
     const snapshot = extractElementSnapshot(button);
 
     expect(snapshot.id).toBeTruthy();
     expect(snapshot.tagName).toBe('button');
     expect(snapshot.elementId).toBe('login');
-    expect(snapshot.className).toBe('login-btn');
     expect(snapshot.text).toBe('登录');
-    expect(snapshot.selector).toBe('#login');
     expect(snapshot.html).toContain('登录');
-    expect(snapshot.parentInfo).toContain('section');
+    expect(snapshot.html).toContain('id="login"');
+    expect(snapshot.html).not.toContain('class=');
+    expect(snapshot.html).not.toContain('style=');
     expect(snapshot.pageUrl).toContain('localhost');
     expect(typeof snapshot.timestamp).toBe('number');
-    expect(snapshot.styles).toBeTypeOf('object');
+    expect(snapshot).not.toHaveProperty('className');
+    expect(snapshot).not.toHaveProperty('selector');
+    expect(snapshot).not.toHaveProperty('styles');
+    expect(snapshot).not.toHaveProperty('parentInfo');
   });
 
   it('元素已从页面移除时抛出错误', () => {
