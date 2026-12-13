@@ -304,7 +304,6 @@ export function App({ controller }: { controller: AppController }) {
         mode={mode}
         collapsed={windowState.collapsed}
         onContentHeightChange={handleContentHeightChange}
-        onToast={showToast}
       />
 
       {toast && (

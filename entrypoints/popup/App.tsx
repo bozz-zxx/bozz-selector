@@ -1,203 +1,216 @@
-import { useEffect, useState } from 'react';
-import { browser } from 'wxt/browser';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PRODUCT_NAME } from '../../core/constants';
 import { DEFAULT_SHORTCUT, formatShortcut, isMacPlatform } from '../../core/shortcut';
 import { loadShortcutConfig } from '../../core/storage';
-import type { AppMode, CommandResponse, ExtensionCommand } from '../../core/types';
+import type { AppMode } from '../../core/types';
+import {
+  fetchPageMode,
+  triggerCopyAction,
+  triggerOpenSettingsAction,
+  triggerPickAction,
+  type PopupActionResult,
+  type PopupFeedback,
+  type PopupFeedbackTone,
+} from './actions';
 
-const modeLabels: Record<AppMode, string> = {
-  hidden: '已关闭',
-  editing: '编辑中',
-  selecting: '选择元素中',
+const FEEDBACK_DURATION_MS = 2400;
+
+const feedbackToneClasses: Record<PopupFeedbackTone, string> = {
+  success: 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300',
+  info: 'border-neutral-700/60 bg-neutral-800/75 text-neutral-300',
+  error: 'border-red-500/35 bg-red-950/40 text-red-300',
 };
-
-const commandLabels: Record<ExtensionCommand, string> = {
-  open: '已打开编辑器',
-  close: '已关闭编辑器',
-  toggle: '已切换编辑器',
-  'toggle-picking': '已切换选择模式',
-  'start-picking': '已进入选择模式',
-  'stop-picking': '已退出选择模式',
-  clear: '已清空提示词',
-};
-
-async function sendCommand(command: ExtensionCommand): Promise<CommandResponse> {
-  try {
-    const response = (await browser.runtime.sendMessage({
-      type: 'vpb:command',
-      command,
-    })) as CommandResponse | undefined;
-    return response ?? { ok: false, error: '插件后台无响应，请重新加载扩展。' };
-  } catch {
-    return { ok: false, error: '无法与插件后台通信，请重新加载扩展。' };
-  }
-}
 
 export function App() {
   const [mode, setMode] = useState<AppMode | null>(null);
-  const [message, setMessage] = useState('正在连接当前页面…');
-  const [tone, setTone] = useState<'idle' | 'success' | 'error'>('idle');
+  const [feedback, setFeedback] = useState<PopupFeedback | null>(null);
   const [busy, setBusy] = useState(false);
   const [shortcutLabel, setShortcutLabel] = useState(() =>
     formatShortcut(DEFAULT_SHORTCUT, isMacPlatform()),
   );
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showFeedback = useCallback((next: PopupFeedback) => {
+    setFeedback(next);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedback(null);
+      feedbackTimerRef.current = null;
+    }, FEEDBACK_DURATION_MS);
+  }, []);
 
   useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  // 静默同步当前页面状态（不自动打开编辑器，也不展示常驻状态提示）
+  useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const response = await sendCommand('open');
-      if (cancelled) return;
-      if (response.ok) {
-        setMode(response.mode ?? 'editing');
-        setMessage('编辑器已就绪');
-        setTone('success');
-      } else {
-        setMessage(response.error ?? '无法在当前页面打开编辑器');
-        setTone('error');
-      }
-    })();
+    void fetchPageMode().then((pageMode) => {
+      if (!cancelled) setMode(pageMode);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // 展示当前生效的快捷键（默认 Alt + Shift + X）
+  // 读取当前生效的快捷键（默认 Alt + Shift + X）
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      const stored = await loadShortcutConfig();
+    void loadShortcutConfig().then((stored) => {
       if (cancelled) return;
       setShortcutLabel(formatShortcut(stored ?? DEFAULT_SHORTCUT, isMacPlatform()));
-    })();
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const openShortcutSettings = async () => {
-    try {
-      await browser.runtime.openOptionsPage();
-    } catch {
-      setMessage('无法打开快捷键设置页面，请从扩展详情页进入。');
-      setTone('error');
-    }
-  };
-
-  const run = async (command: ExtensionCommand) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const response = await sendCommand(command);
-      if (response.ok) {
-        if (response.mode) setMode(response.mode);
-        setMessage(commandLabels[command]);
-        setTone('success');
-      } else {
-        setMessage(response.error ?? '操作失败，请重试');
-        setTone('error');
+  const runAction = useCallback(
+    async (action: () => Promise<PopupActionResult>) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        const result = await action();
+        if (result.mode) setMode(result.mode);
+        if (result.shouldClose) {
+          window.close();
+          return;
+        }
+        if (result.feedback) showFeedback(result.feedback);
+      } finally {
+        setBusy(false);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    [busy, showFeedback],
+  );
+
+  const isSelecting = mode === 'selecting';
 
   return (
-    <main className="w-[320px] bg-[#16171d] p-3 font-sans text-neutral-200">
-      <header className="flex items-center gap-2">
-        <span className="h-2 w-2 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]" />
-        <h1 className="text-[13px] font-semibold tracking-tight text-neutral-100">{PRODUCT_NAME}</h1>
-        {mode && (
-          <span className="ml-auto rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-400">
-            {modeLabels[mode]}
-          </span>
-        )}
+    <main className="w-[228px] select-none bg-[#16171d] p-3 font-sans text-neutral-200">
+      <header className="flex items-center gap-2 px-0.5">
+        <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(59,130,246,0.85)]" />
+        <h1 className="text-[13px] font-semibold tracking-tight text-neutral-100">
+          {PRODUCT_NAME}
+        </h1>
       </header>
 
-      <p className="mt-1.5 text-[11px] leading-relaxed text-neutral-500">
-        在页面底部打开悬浮编辑器，选择网页元素并组合成提示词。
-      </p>
-
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <ActionButton
-          label="打开编辑器"
-          variant="primary"
-          disabled={busy}
-          onClick={() => void run('open')}
-        />
-        <ActionButton
-          label="选择页面元素"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => void run('start-picking')}
-        />
-        <ActionButton
-          label="关闭编辑器"
-          variant="secondary"
-          disabled={busy}
-          onClick={() => void run('close')}
-        />
-        <ActionButton
-          label="清空提示词"
-          variant="danger"
-          disabled={busy}
-          onClick={() => void run('clear')}
-        />
-      </div>
-
-      <div
-        className={[
-          'mt-3 rounded-md border px-2 py-1.5 text-[11px] leading-relaxed',
-          tone === 'error'
-            ? 'border-red-500/40 bg-red-950/40 text-red-300'
-            : tone === 'success'
-              ? 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300'
-              : 'border-neutral-800 bg-neutral-900/60 text-neutral-400',
-        ].join(' ')}
-      >
-        {message}
-      </div>
-
-      <footer className="mt-2.5 flex items-center justify-between gap-2 text-[10.5px] text-neutral-600">
-        <span className="truncate">快捷键 {shortcutLabel}：选择页面元素</span>
+      <div className="mt-3 flex flex-col gap-2">
         <button
           type="button"
-          onClick={() => void openShortcutSettings()}
-          className="shrink-0 text-sky-500 transition-colors hover:text-sky-400"
+          disabled={busy}
+          onClick={() => void runAction(() => triggerPickAction(mode))}
+          className={[
+            'flex min-h-[54px] w-full flex-col items-center justify-center gap-0.5 rounded-lg px-3 py-2 text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+            isSelecting
+              ? 'bg-sky-500 shadow-[0_4px_16px_rgba(14,165,233,0.35)] ring-1 ring-sky-300/60 hover:bg-sky-400 active:bg-sky-600'
+              : 'bg-sky-600 shadow-[0_4px_14px_rgba(2,132,199,0.28)] hover:bg-sky-500 active:bg-sky-700',
+          ].join(' ')}
         >
-          快捷键设置
+          <span className="flex items-center gap-1.5 text-[13.5px] font-semibold tracking-tight">
+            <CrosshairIcon />
+            <span>{isSelecting ? '退出选择' : '选择元素'}</span>
+          </span>
+          <span className="text-[10.5px] font-normal text-sky-100/75">
+            {isSelecting ? `选择中 · ${shortcutLabel}` : shortcutLabel}
+          </span>
         </button>
-      </footer>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runAction(() => triggerCopyAction())}
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-700/70 bg-neutral-800/75 px-3 text-[12.5px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700/75 hover:text-white active:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <CopyIcon />
+          <span>复制</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runAction(() => triggerOpenSettingsAction())}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-800/90 bg-neutral-900/50 px-3 text-[12px] font-medium text-neutral-400 transition-colors hover:border-neutral-700/70 hover:bg-neutral-800/60 hover:text-neutral-200 active:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <SettingsIcon />
+          <span>设置</span>
+        </button>
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={[
+            'mt-2.5 rounded-md border px-2.5 py-1.5 text-center text-[11px] leading-snug',
+            feedbackToneClasses[feedback.tone],
+          ].join(' ')}
+        >
+          {feedback.message}
+        </div>
+      )}
     </main>
   );
 }
 
-interface ActionButtonProps {
-  label: string;
-  variant: 'primary' | 'secondary' | 'danger';
-  disabled: boolean;
-  onClick: () => void;
+function CrosshairIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="5" />
+      <line x1="12" y1="2" x2="12" y2="6" />
+      <line x1="12" y1="18" x2="12" y2="22" />
+      <line x1="2" y1="12" x2="6" y2="12" />
+      <line x1="18" y1="12" x2="22" y2="12" />
+    </svg>
+  );
 }
 
-const variantClasses: Record<ActionButtonProps['variant'], string> = {
-  primary: 'bg-sky-600 text-white hover:bg-sky-500 active:bg-sky-700',
-  secondary:
-    'border border-neutral-700/70 bg-neutral-800/60 text-neutral-300 hover:bg-neutral-700/60 hover:text-neutral-100',
-  danger:
-    'border border-red-500/25 bg-red-500/10 text-red-300 hover:bg-red-500/20 hover:text-red-200',
-};
-
-function ActionButton({ label, variant, disabled, onClick }: ActionButtonProps) {
+function CopyIcon() {
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={[
-        'h-8 rounded-md text-[11.5px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        variantClasses[variant],
-      ].join(' ')}
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
     >
-      {label}
-    </button>
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+    </svg>
+  );
+}
+
+function SettingsIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33h.08a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v.08a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" />
+    </svg>
   );
 }

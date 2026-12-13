@@ -26,7 +26,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 ### 入口与消息流
 
 - `entrypoints/background.ts`：MV3 background，只做消息路由。监听运行时消息，把 `CommandMessage`（`{ type: 'vpb:command', command }`）转发给当前活动标签页的 content script，失败时返回中文错误（无活动标签页、页面不支持注入等）。
-- `entrypoints/popup/`：React Popup。挂载时自动发送 `open` 命令，界面按钮发送 `open` / `start-picking` / `close` / `clear`。它只负责发命令和展示 `CommandResponse`（`{ ok, mode?, error? }`），不直接接触页面或编辑器实例；底部展示当前快捷键并提供 `runtime.openOptionsPage()` 入口。
+- `entrypoints/popup/`：React Popup。采用紧凑竖向三按钮布局（大号「选择元素」、「复制」、「设置」），挂载时仅静默读取 `get-state` 与当前快捷键，不自动打开编辑器也不占常驻状态栏。`actions.ts` 封装 `start-picking` / `stop-picking`、`prepare-copy` + popup 侧写剪贴板 + `complete-copy`、以及 `runtime.openOptionsPage()`；操作结果以轻量临时提示展示。
 - `entrypoints/options/`：React 快捷键设置页。读取并保存 `vpb:shortcut:v1`，支持录制、保存、恢复默认；content script 通过 `storage.onChanged` 即时换用新配置。
 - `entrypoints/content/index.ts`：content script 入口，`matches: ['<all_urls>']`、`runAt: 'document_idle'`、`cssInjectionMode: 'ui'`。通过 `createShadowRootUi` 创建宿主 `<visual-prompt-builder-root>`（anchor body、`isolateEvents: true`），在其中挂载 React 编辑器，并把收到的命令转交给 `AppController`。启动时先读取快捷键配置，`pagehide` 时退出选择模式。
 

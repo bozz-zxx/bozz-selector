@@ -1,7 +1,8 @@
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import { Schema } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { describe, expect, it, vi } from 'vitest';
+import { ZERO_WIDTH_SPACE } from '../core/constants';
 import { AppController, type PickAnchor } from '../entrypoints/content/app-controller';
 import type { ElementSnapshot, ShortcutConfig } from '../core/types';
 
@@ -33,9 +34,13 @@ function createDoc(text = 'abc') {
   ]);
 }
 
-/** 轻量 editor stub：只实现 insertSnapshot / focus 路径用到的方法 */
-function createEditorStub() {
+/** 轻量 editor stub：只实现 insertSnapshot / focus / copy 路径用到的方法 */
+function createEditorStub(docJson?: JSONContent) {
   const calls: Array<{ type: string; args: unknown[] }> = [];
+  let currentJson: JSONContent = docJson ?? {
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'abc' }] }],
+  };
   const chain = {
     insertContentAt(...args: unknown[]) {
       calls.push({ type: 'insertContentAt', args });
@@ -43,6 +48,15 @@ function createEditorStub() {
     },
     setTextSelection(...args: unknown[]) {
       calls.push({ type: 'setTextSelection', args });
+      return chain;
+    },
+    focus(...args: unknown[]) {
+      calls.push({ type: 'focus', args });
+      return chain;
+    },
+    clearContent(...args: unknown[]) {
+      calls.push({ type: 'clearContent', args });
+      currentJson = { type: 'doc', content: [{ type: 'paragraph' }] };
       return chain;
     },
     run() {
@@ -56,13 +70,20 @@ function createEditorStub() {
     focus: vi.fn(),
     dom: document.createElement('div'),
   };
-  const commands = { focus: vi.fn() };
+  const commands = {
+    focus: vi.fn(),
+    clearContent: vi.fn((_emitUpdate?: boolean) => {
+      currentJson = { type: 'doc', content: [{ type: 'paragraph' }] };
+      return true;
+    }),
+  };
   const editor = {
     isDestroyed: false,
     state: { doc: createDoc() },
     view,
     commands,
     chain: () => chain,
+    getJSON: vi.fn(() => currentJson),
   } as unknown as Editor;
   return { editor, calls, view, commands };
 }
@@ -436,6 +457,164 @@ describe('AppController toast', () => {
       unsubscribe();
       controller.emitToast('第二条', 'info');
       expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.destroy();
+    }
+  });
+});
+
+describe('AppController 复制与扩展指令', () => {
+  it('编辑器未打开时 prepareCopy 返回 editor-closed 且不清空内容', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders?tab=1',
+    });
+    const { editor, commands } = createEditorStub();
+    try {
+      controller.attachEditor(editor);
+      expect(controller.mode).toBe('hidden');
+
+      const result = controller.prepareCopy();
+      expect(result).toEqual({
+        ok: false,
+        errorCode: 'editor-closed',
+        error: '当前页面未打开编辑器',
+      });
+      expect(commands.clearContent).not.toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('输入框为空或仅含零宽空格时 prepareCopy 返回 empty-content', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders',
+    });
+    const { editor } = createEditorStub({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: `${ZERO_WIDTH_SPACE}   ` }] }],
+    });
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+
+      expect(controller.prepareCopy()).toEqual({
+        ok: false,
+        errorCode: 'empty-content',
+        error: '当前无可复制内容',
+      });
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('copyPrompt 附带页面路径前缀，复制成功后清空输入框并弹出 Toast', async () => {
+    const copyText = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      copyText,
+      getPagePath: () => '/checkout?step=2',
+    });
+    const snapshot = createSnapshot();
+    const { editor, commands } = createEditorStub({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'elementBlock', attrs: { blockId: snapshot.id, snapshot } },
+            { type: 'text', text: `${ZERO_WIDTH_SPACE}把按钮改为圆角` },
+          ],
+        },
+      ],
+    });
+    const toastListener = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      controller.onToast(toastListener);
+
+      const result = await controller.copyPrompt();
+      expect(result.ok).toBe(true);
+      expect(copyText).toHaveBeenCalledTimes(1);
+      const copied = (copyText.mock.calls[0] as unknown as [string])[0];
+      expect(copied.startsWith('页面路径: /checkout?step=2\n\n')).toBe(true);
+      expect(copied).toContain('【元素 1】');
+      expect(copied).toContain('把按钮改为圆角');
+      expect(copied).not.toContain(ZERO_WIDTH_SPACE);
+      expect(commands.clearContent).toHaveBeenCalledWith(true);
+      expect(toastListener).toHaveBeenCalledWith(
+        expect.objectContaining({ tone: 'success' }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('copyPrompt 写入剪贴板失败时不清空输入框', async () => {
+    const copyText = vi.fn(async () => false);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      copyText,
+      getPagePath: () => '/checkout',
+    });
+    const { editor, commands } = createEditorStub();
+    const toastListener = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      controller.onToast(toastListener);
+
+      const result = await controller.copyPrompt();
+      expect(result.ok).toBe(false);
+      expect(commands.clearContent).not.toHaveBeenCalled();
+      expect(toastListener).toHaveBeenCalledWith(
+        expect.objectContaining({ tone: 'error' }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('handleCommand 支持 get-state、start-picking、stop-picking、prepare-copy 与 complete-copy', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({
+      picker,
+      getPagePath: () => '/dashboard?v=2',
+    });
+    const { editor, commands } = createEditorStub({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: '优化导航栏样式' }] }],
+    });
+    try {
+      controller.attachEditor(editor);
+
+      // get-state 不改变当前模式
+      expect(controller.handleCommand('get-state')).toEqual({ ok: true, mode: 'hidden' });
+      expect(controller.mode).toBe('hidden');
+
+      // hidden -> selecting（自动打开并进入选择模式）
+      expect(controller.handleCommand('start-picking')).toEqual({ ok: true, mode: 'selecting' });
+      expect(picker.start).toHaveBeenCalledTimes(1);
+
+      // prepare-copy 返回带页面路径前缀的完整文本，此时尚未清空
+      const prepared = controller.handleCommand('prepare-copy');
+      expect(prepared).toMatchObject({
+        ok: true,
+        mode: 'selecting',
+        copyText: '页面路径: /dashboard?v=2\n\n优化导航栏样式',
+        charCount: 7,
+      });
+      expect(commands.clearContent).not.toHaveBeenCalled();
+
+      // complete-copy 负责清空输入框
+      expect(controller.handleCommand('complete-copy')).toEqual({ ok: true, mode: 'selecting' });
+      expect(commands.clearContent).toHaveBeenCalledWith(true);
+
+      // selecting -> editing
+      expect(controller.handleCommand('stop-picking')).toEqual({ ok: true, mode: 'editing' });
+      expect(picker.stop).toHaveBeenCalledTimes(1);
     } finally {
       controller.destroy();
     }

@@ -4,15 +4,9 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
-import { copyTextToClipboard } from '../../../core/clipboard';
-import {
-  buildCopyText,
-  buildPromptText,
-  countElementBlocks,
-  countTextCharacters,
-} from '../../../core/prompt-builder';
+import { countElementBlocks, countTextCharacters } from '../../../core/prompt-builder';
 import { getPageKey, loadEditorContent, saveEditorContent } from '../../../core/storage';
-import type { AppMode, ToastTone } from '../../../core/types';
+import type { AppMode } from '../../../core/types';
 import { debounce } from '../../../core/utils';
 import type { AppController } from '../app-controller';
 import { ElementBlock } from './extensions/ElementBlock';
@@ -27,7 +21,6 @@ export interface EditorWindowProps {
   mode: AppMode;
   collapsed: boolean;
   onContentHeightChange: (height: number) => void;
-  onToast: (message: string, tone: ToastTone) => void;
 }
 
 export function EditorWindow({
@@ -35,7 +28,6 @@ export function EditorWindow({
   mode,
   collapsed,
   onContentHeightChange,
-  onToast,
 }: EditorWindowProps) {
   const [pageKey] = useState(() => getPageKey(location.href));
   const [stats, setStats] = useState<EditorStats>({ elements: 0, chars: 0 });
@@ -144,22 +136,8 @@ export function EditorWindow({
   }, [editor, onContentHeightChange]);
 
   const handleCopy = useCallback(async () => {
-    if (!editor) return;
-    const text = buildPromptText(editor.getJSON());
-    if (!text.trim()) {
-      onToast('编辑器为空，没有可复制的内容', 'info');
-      return;
-    }
-    // 把当前页面路径放在最前面，方便 AI 定位元素所在页面
-    const pagePath = `${location.pathname}${location.search}`;
-    const succeeded = await copyTextToClipboard(buildCopyText(text, pagePath));
-    if (succeeded) {
-      editor.commands.clearContent(true);
-      onToast(`已复制提示词（${text.length} 字），输入框已清空`, 'success');
-    } else {
-      onToast('复制失败：请确认页面已获得焦点或剪贴板权限', 'error');
-    }
-  }, [editor, onToast]);
+    await controller.copyPrompt();
+  }, [controller]);
 
   const selectButton = (
     <button

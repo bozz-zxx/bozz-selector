@@ -3,7 +3,7 @@ import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
 import { DEFAULT_SHORTCUT, normalizeShortcut } from '../../core/shortcut';
 import { loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
-import type { CommandMessage, CommandResponse, ExtensionCommand } from '../../core/types';
+import type { CommandMessage, CommandResponse } from '../../core/types';
 import { AppController } from './app-controller';
 import { mountEditor } from './editor/mount';
 
@@ -54,8 +54,7 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener(
       (message: unknown, _sender, sendResponse: (response: CommandResponse) => void) => {
         if (!isCommandMessage(message)) return;
-        applyCommand(controller, message.command);
-        sendResponse({ ok: true, mode: controller.mode });
+        sendResponse(controller.handleCommand(message.command));
         return true;
       },
     );
@@ -71,32 +70,4 @@ function isCommandMessage(message: unknown): message is CommandMessage {
   if (!message || typeof message !== 'object') return false;
   const candidate = message as Partial<CommandMessage>;
   return candidate.type === 'vpb:command' && typeof candidate.command === 'string';
-}
-
-function applyCommand(controller: AppController, command: ExtensionCommand): void {
-  switch (command) {
-    case 'open':
-      controller.open();
-      break;
-    case 'close':
-      controller.close();
-      break;
-    case 'toggle':
-      controller.toggle();
-      break;
-    case 'toggle-picking':
-      controller.togglePicking();
-      break;
-    case 'start-picking':
-      controller.startPicking();
-      break;
-    case 'stop-picking':
-      controller.stopPicking();
-      break;
-    case 'clear':
-      controller.clear();
-      break;
-    default:
-      break;
-  }
 }

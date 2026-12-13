@@ -76,7 +76,18 @@ export type ExtensionCommand =
   | 'toggle-picking'
   | 'start-picking'
   | 'stop-picking'
-  | 'clear';
+  | 'clear'
+  | 'get-state'
+  | 'prepare-copy'
+  | 'complete-copy';
+
+export type CommandErrorCode =
+  | 'no-active-tab'
+  | 'unsupported-page'
+  | 'no-response'
+  | 'editor-closed'
+  | 'editor-not-ready'
+  | 'empty-content';
 
 export interface CommandMessage {
   type: 'vpb:command';
@@ -86,5 +97,10 @@ export interface CommandMessage {
 export interface CommandResponse {
   ok: boolean;
   error?: string;
+  errorCode?: CommandErrorCode;
   mode?: AppMode;
+  /** prepare-copy 返回的待复制文本（包含页面路径前缀） */
+  copyText?: string;
+  /** prepare-copy 返回的提示词正文字数 */
+  charCount?: number;
 }

@@ -24,7 +24,7 @@ async function forwardCommand(command: CommandMessage['command']): Promise<Comma
     const tabs = await browser.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
     if (!tab?.id) {
-      return { ok: false, error: '未找到活动标签页。' };
+      return { ok: false, errorCode: 'no-active-tab', error: '未找到活动标签页' };
     }
 
     const response = (await browser.tabs.sendMessage(tab.id, {
@@ -33,13 +33,14 @@ async function forwardCommand(command: CommandMessage['command']): Promise<Comma
     })) as CommandResponse | undefined;
 
     if (!response) {
-      return { ok: false, error: '页面中的插件未响应，请刷新页面后重试。' };
+      return { ok: false, errorCode: 'no-response', error: '请刷新页面后重试' };
     }
     return response;
   } catch {
     return {
       ok: false,
-      error: '当前页面不支持插件（浏览器内部页面或应用商店页面）。请打开普通网页后重试。',
+      errorCode: 'unsupported-page',
+      error: '当前页面不支持',
     };
   }
 }

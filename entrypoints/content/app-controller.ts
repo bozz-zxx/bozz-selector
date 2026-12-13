@@ -1,10 +1,14 @@
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
+import { copyTextToClipboard } from '../../core/clipboard';
 import { ZERO_WIDTH_SPACE } from '../../core/constants';
+import { buildCopyText, buildPromptText } from '../../core/prompt-builder';
 import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
 import type {
   AppMode,
+  CommandResponse,
   ElementSnapshot,
+  ExtensionCommand,
   ShortcutConfig,
   ToastMessage,
   ToastTone,
@@ -30,10 +34,38 @@ export interface PickAnchor {
   height: number;
 }
 
+export type PrepareCopyResult =
+  | {
+      ok: true;
+      promptText: string;
+      copyText: string;
+      charCount: number;
+    }
+  | {
+      ok: false;
+      errorCode: 'editor-closed' | 'editor-not-ready' | 'empty-content';
+      error: string;
+    };
+
+export type CopyPromptResult =
+  | {
+      ok: true;
+      charCount: number;
+    }
+  | {
+      ok: false;
+      errorCode: 'editor-closed' | 'editor-not-ready' | 'empty-content' | 'clipboard-failed';
+      error: string;
+    };
+
 export interface AppControllerOptions {
   picker?: PickerLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
+  /** 剪贴板写入实现，便于单元测试注入 */
+  copyText?: (text: string) => Promise<boolean>;
+  /** 获取当前页面路径（含 query），便于单元测试注入 */
+  getPagePath?: () => string;
 }
 
 /**
@@ -49,10 +81,14 @@ export class AppController {
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
   private readonly picker: PickerLike;
+  private readonly copyText: (text: string) => Promise<boolean>;
+  private readonly getPagePath: () => string;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
 
   constructor(options: AppControllerOptions = {}) {
     this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
+    this.copyText = options.copyText ?? copyTextToClipboard;
+    this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
     this.picker =
       options.picker ??
       new ElementPicker({
@@ -165,6 +201,136 @@ export class AppController {
     if (!this.editor || this.editor.isDestroyed) return;
     this.editor.chain().focus().clearContent(true).run();
     this.emitToast('已清空编辑器，可使用 Ctrl+Z 撤销', 'success');
+  }
+
+  /**
+   * 校验编辑器状态并构建带页面路径前缀的待复制提示词。
+   * 供悬浮编辑器内复制与 popup 远程复制共同复用，保证规则完全一致。
+   */
+  prepareCopy(): PrepareCopyResult {
+    if (this.modeValue === 'hidden') {
+      return {
+        ok: false,
+        errorCode: 'editor-closed',
+        error: '当前页面未打开编辑器',
+      };
+    }
+
+    const editor = this.editor;
+    if (!editor || editor.isDestroyed) {
+      return {
+        ok: false,
+        errorCode: 'editor-not-ready',
+        error: '编辑器尚未就绪，请稍后重试',
+      };
+    }
+
+    const promptText = buildPromptText(editor.getJSON());
+    if (!promptText.trim()) {
+      return {
+        ok: false,
+        errorCode: 'empty-content',
+        error: '当前无可复制内容',
+      };
+    }
+
+    // 把当前页面路径放在最前面，方便 AI 定位元素所在页面
+    const copyText = buildCopyText(promptText, this.getPagePath());
+    return {
+      ok: true,
+      promptText,
+      copyText,
+      charCount: promptText.length,
+    };
+  }
+
+  /** 复制成功后的收尾：清空输入框并展示页面内 Toast */
+  completeCopy(promptLength?: number): boolean {
+    const editor = this.editor;
+    if (!editor || editor.isDestroyed) return false;
+    const charCount = promptLength ?? buildPromptText(editor.getJSON()).length;
+    editor.commands.clearContent(true);
+    this.emitToast(`已复制提示词（${charCount} 字），输入框已清空`, 'success');
+    return true;
+  }
+
+  /** 在页面上下文内执行完整复制流程（悬浮编辑器复制按钮使用） */
+  async copyPrompt(): Promise<CopyPromptResult> {
+    const prepared = this.prepareCopy();
+    if (!prepared.ok) {
+      this.emitToast(prepared.error, prepared.errorCode === 'empty-content' ? 'info' : 'error');
+      return prepared;
+    }
+
+    const succeeded = await this.copyText(prepared.copyText);
+    if (succeeded) {
+      this.completeCopy(prepared.charCount);
+      return { ok: true, charCount: prepared.charCount };
+    }
+
+    const error = '复制失败：请确认页面已获得焦点或剪贴板权限';
+    this.emitToast(error, 'error');
+    return { ok: false, errorCode: 'clipboard-failed', error };
+  }
+
+  /** 执行来自 popup / background 的扩展指令 */
+  handleCommand(command: ExtensionCommand): CommandResponse {
+    switch (command) {
+      case 'get-state':
+        return { ok: true, mode: this.modeValue };
+      case 'open':
+        this.open();
+        return { ok: true, mode: this.modeValue };
+      case 'close':
+        this.close();
+        return { ok: true, mode: this.modeValue };
+      case 'toggle':
+        this.toggle();
+        return { ok: true, mode: this.modeValue };
+      case 'toggle-picking':
+        this.togglePicking();
+        return { ok: true, mode: this.modeValue };
+      case 'start-picking':
+        this.startPicking();
+        return { ok: true, mode: this.modeValue };
+      case 'stop-picking':
+        this.stopPicking();
+        return { ok: true, mode: this.modeValue };
+      case 'clear':
+        this.clear();
+        return { ok: true, mode: this.modeValue };
+      case 'prepare-copy': {
+        const prepared = this.prepareCopy();
+        if (!prepared.ok) {
+          return {
+            ok: false,
+            mode: this.modeValue,
+            errorCode: prepared.errorCode,
+            error: prepared.error,
+          };
+        }
+        return {
+          ok: true,
+          mode: this.modeValue,
+          copyText: prepared.copyText,
+          charCount: prepared.charCount,
+        };
+      }
+      case 'complete-copy': {
+        const completed = this.completeCopy();
+        if (!completed) {
+          return {
+            ok: false,
+            mode: this.modeValue,
+            errorCode: 'editor-not-ready',
+            error: '编辑器尚未就绪，请稍后重试',
+          };
+        }
+        return { ok: true, mode: this.modeValue };
+      }
+      default:
+        return { ok: true, mode: this.modeValue };
+    }
   }
 
   insertSnapshot(snapshot: ElementSnapshot): boolean {
