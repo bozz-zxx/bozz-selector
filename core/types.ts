@@ -5,6 +5,7 @@ export type AppMode = 'hidden' | 'editing' | 'selecting';
 
 /**
  * 从网页元素中提取的快照。
+ * 只包含结构与文本信息，不采集 CSS 样式、class 或选择器；
  * 所有字段均为纯数据，可直接 JSON 序列化后持久化。
  */
 export interface ElementSnapshot {
@@ -14,18 +15,10 @@ export interface ElementSnapshot {
   tagName: string;
   /** 元素的 id 属性，没有则为空字符串 */
   elementId: string;
-  /** 规范化后的 class 字符串（兼容 SVG） */
-  className: string;
   /** 元素文本，已截断 */
   text: string;
-  /** 生成的 CSS 选择器 */
-  selector: string;
-  /** 元素 outerHTML，已按长度和深度截断 */
+  /** 元素 outerHTML，已按长度和深度截断，并移除 class/style 等 CSS 属性 */
   html: string;
-  /** 关键样式，CSS 属性名 -> 计算值 */
-  styles: Record<string, string>;
-  /** 父元素简要描述 */
-  parentInfo: string;
   pageUrl: string;
   pageTitle: string;
   timestamp: number;

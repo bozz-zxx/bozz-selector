@@ -1,6 +1,6 @@
 # Visual Prompt Builder
 
-面向 AI 编程场景的可视化提示词编辑器。在任意普通网页中选择 DOM 元素，自动提取结构、文本、选择器与关键样式，与你的文字描述组合成一段完整提示词，一键复制。
+面向 AI 编程场景的可视化提示词编辑器。在任意普通网页中选择 DOM 元素，自动提取结构与文本，与你的文字描述组合成一段完整提示词，一键复制。
 
 基于 Manifest V3，支持 Chrome 与 Edge。
 
@@ -78,7 +78,7 @@ Popup 采用简洁的竖向三按钮排版：大号「选择元素」、「复�
 npm run test
 ```
 
-覆盖：提示词导出格式与顺序、CSS 选择器生成、DOM 快照提取与截断、SVG className 兼容、AppMode 状态机与快捷键匹配、快捷键存储校验、选择器事件监听增删、存储键隔离。
+覆盖：提示词导出格式与顺序、DOM 快照提取与截断、HTML 中 class/style 清洗、AppMode 状态机与快捷键匹配、快捷键存储校验、选择器事件监听增删、存储键隔离。
 
 ### 本地测试页
 
@@ -134,7 +134,7 @@ entrypoints/
     ├── index.ts                  # content script 入口，Shadow DOM 挂载
     ├── app-controller.ts         # AppMode 状态机、快捷键、picker 生命周期、聚焦与锚点
     ├── picker/                   # 元素选择与高亮层
-    ├── extractor/                # 选择器生成、样式与 DOM 快照提取
+    ├── extractor/                # DOM 快照提取与 HTML 清洗
     └── editor/                   # 悬浮编辑器、Tiptap ElementBlock、组件、锚定定位计算
 
 core/
@@ -159,7 +159,7 @@ scripts/
 ## 已知限制
 
 - iframe：暂不支持跨 iframe 选择元素（MVP 范围）。
-- Shadow DOM 内的网页元素：提取与选择器生成在元素所在 root 内有效，不支持跨 shadow 边界定位。
+- Shadow DOM 内的网页元素：提取在元素所在 root 内有效，不支持跨 shadow 边界定位。
 - 动态变化：高亮层在滚动与缩放时同步更新；若目标元素在选择瞬间被移除，会提示错误而不是崩溃。
 - 剪贴板：优先使用 Clipboard API，失败时自动退回 `execCommand('copy')`。若浏览器禁用两种方式，会显示错误 Toast。
 - 快捷键：只在普通网页顶层文档获得焦点时生效；iframe 内聚焦、浏览器内部页面、扩展商店和 PDF 页面无法使用。浏览器/系统保留的组合（如 `Ctrl + W`、`Ctrl + T`）会被浏览器优先处理，无法设为插件快捷键。

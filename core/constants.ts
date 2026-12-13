@@ -52,26 +52,6 @@ export const WINDOW_SAVE_DEBOUNCE_MS = 300;
  */
 export const ZERO_WIDTH_SPACE = '​';
 
-/** 第一版提取的关键 CSS 属性（kebab-case，用于导出展示） */
-export const STYLE_PROPERTIES = [
-  'display',
-  'position',
-  'width',
-  'height',
-  'margin',
-  'padding',
-  'background-color',
-  'color',
-  'font-size',
-  'font-weight',
-  'border',
-  'border-radius',
-  'box-shadow',
-  'opacity',
-  'z-index',
-  'text-align',
-] as const;
-
 export const DEFAULT_WINDOW_STATE: EditorWindowState = {
   width: EDITOR_DEFAULT_WIDTH,
   height: EDITOR_DEFAULT_HEIGHT,

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概览
 
-Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）：向任意普通网页注入 Shadow DOM 悬浮编辑器，用户点选 DOM 元素后自动提取结构、文本、选择器与关键样式，与手写文字混排成提示词并一键复制。扩展不发起任何网络请求，所有数据仅保存在本地 `chrome.storage.local`。
+Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）：向任意普通网页注入 Shadow DOM 悬浮编辑器，用户点选 DOM 元素后自动提取结构与文本，与手写文字混排成提示词并一键复制。扩展不发起任何网络请求，所有数据仅保存在本地 `chrome.storage.local`。
 
 技术栈：WXT 0.21 · React 18 · TypeScript（strict）· Tailwind CSS 4 · Tiptap 2（ProseMirror）· Vitest + happy-dom。
 
@@ -55,7 +55,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - `picker/element-picker.ts`：类似 DevTools Inspect。在 document 捕获阶段注册 `mousemove`、`mousedown`、`mouseup`、`pointerdown`、`pointerup`、`click`、`keydown`，并监听 window 的 `scroll`（捕获）/ `resize`。选择模式下拦截页面默认行为（click 额外调用 `stopImmediatePropagation`），防止链接跳转、表单提交等误触。
 - 目标元素通过 `composedPath()[0]` 解析，因此能穿透 open shadow root；`composedPath()` 包含插件宿主的事件会被忽略。`Ctrl` / `Cmd` 状态在按下阶段记录（`modifierPressed`），点击时决定 `keepActive`，实现连续多选而不退出；`Esc` 取消。
 - 高亮层 `picker/highlight-layer.ts` 用独立的 fixed 定位 div（`data-vpb-highlight`）绘制，不修改目标元素任何样式。
-- 提取链路：`extractor/selector-generator.ts` 按「唯一 id → 稳定 data 属性 → 语义 class → 祖先路径」生成选择器（`CSS.escape`、噪音 class 过滤、最多 12 层、`getRootNode()` 限定作用域）；`extractor/dom-extractor.ts` 生成快照并截断（HTML 3000 字符 / 6 层、文本 500 字符，剔除 `script`/`noscript`）；`extractor/style-extractor.ts` 按 `STYLE_PROPERTIES` 白名单读取 `getComputedStyle`。
+- 提取链路：`extractor/dom-extractor.ts` 生成快照并截断（HTML 3000 字符 / 6 层、文本 500 字符，剔除 `script`/`noscript`/`style`/样式表 `link`），并用 `core/html-sanitizer.ts` 的 `stripCssAttributes()` 移除所有元素的 `class`/`style` 属性。快照只保留结构、文本与页面元信息，不采集计算样式、class 或选择器。
 
 ### 存储与页面隔离
 
@@ -82,7 +82,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 6. **聚焦逻辑有输入法与节流兜底**：`focusEditorSoon` 在 `editor.view.composing` 时等待 `compositionend`，`ensureEditorFocus` 在 60ms 后兜底调用 `view.focus()`（Tiptap 的 focus 依赖 rAF，后台页可能不执行）。重构聚焦时保留这两处。
 7. **选择模式的捕获监听优先级很高**：picker 的捕获阶段监听会拦截页面事件，期间新增的全局 click/mousedown 逻辑可能收不到事件。扩展选择交互应接入 `ElementPicker` / `AppController`，不要另起一套 document 监听。
 8. **统一使用 `wxt/browser`**：浏览器 API 从 `wxt/browser` 导入（测试也是 mock 这个模块），不要直接用 `chrome.*`。源码统一使用相对路径导入，虽然生成的 `.wxt/tsconfig.json` 提供 `@` 别名，但现有代码未使用。
-9. **已知能力边界**：不支持跨 iframe 选择元素，也不支持跨 shadow 边界定位；选择器只在元素所在 root 内保证唯一。目标元素在选中瞬间被移除时会抛错并提示，而不是崩溃（README、提取器实现）。
+9. **已知能力边界**：不支持跨 iframe 选择元素，也不支持跨 shadow 边界定位。目标元素在选中瞬间被移除时会抛错并提示，而不是崩溃（README、提取器实现）。快照不包含计算样式、class 或选择器；导出历史快照时 `formatElementSnapshot` 会再次调用 `sanitizeHtml()` 清洗旧 HTML。
 10. **权限与注入范围**：manifest 使用 `storage`、`activeTab` 和 `<all_urls>` host 权限（wxt.config.ts）。浏览器内部页面和扩展商店无法注入 content script，background 会返回友好错误；不要假设所有标签页都能响应命令。
 
 ## 测试约定

@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 import { MAX_PROMPT_LENGTH, ZERO_WIDTH_SPACE } from './constants';
+import { sanitizeHtml } from './html-sanitizer';
 import type { ElementSnapshot } from './types';
 
 /** 移除输入法锚点等不可见字符，避免进入复制内容与字数统计 */
@@ -80,27 +81,16 @@ export function extractNodeText(node: JSONContent): string {
   return node.content.map((child) => extractNodeText(child)).join('');
 }
 
-/** 单个元素引用的导出格式 */
+/** 单个元素引用的导出格式：只输出标签、文本与清洗后的 HTML */
 export function formatElementSnapshot(snapshot: ElementSnapshot, index: number): string {
-  const lines: string[] = [
+  return [
     `【元素 ${index}】`,
     `标签：${snapshot.tagName || '未知'}`,
     `文本：${snapshot.text ? snapshot.text : '（无文本）'}`,
-    `选择器：${snapshot.selector || '（未生成）'}`,
     '',
     'HTML：',
-    snapshot.html || '（无内容）',
-  ];
-
-  const styleEntries = Object.entries(snapshot.styles ?? {});
-  if (styleEntries.length > 0) {
-    lines.push('', '关键样式：');
-    for (const [property, value] of styleEntries) {
-      lines.push(`${property}: ${value}`);
-    }
-  }
-
-  return lines.join('\n');
+    sanitizeHtml(snapshot.html) || '（无内容）',
+  ].join('\n');
 }
 
 function walkJson(node: JSONContent, visit: (node: JSONContent) => void): void {
