@@ -102,6 +102,21 @@ function walkJson(node: JSONContent, visit: (node: JSONContent) => void): void {
   }
 }
 
+/** 收集文档中所有元素块的 blockId（供控制器同步已选元素蒙版与防重选状态） */
+export function collectElementBlockIds(doc: JSONContent | null | undefined): string[] {
+  if (!doc) return [];
+  const ids: string[] = [];
+  walkJson(doc, (node) => {
+    if (node.type === 'elementBlock') {
+      const blockId = node.attrs?.blockId;
+      if (typeof blockId === 'string' && blockId) {
+        ids.push(blockId);
+      }
+    }
+  });
+  return ids;
+}
+
 /** 统计文档中的元素标签数量（包含行内节点） */
 export function countElementBlocks(doc: JSONContent | null | undefined): number {
   if (!doc) return 0;

@@ -171,15 +171,127 @@ describe('AppController 状态机', () => {
     }
   });
 
-  it('从 hidden 直接进入选择模式', () => {
+  it('从 hidden 直接进入选择模式时先隐藏输入框，未选元素退出后回到 hidden', () => {
     const picker = createPickerStub();
     const controller = new AppController({ picker });
     try {
       controller.startPicking();
       expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
       expect(picker.start).toHaveBeenCalledTimes(1);
+
+      controller.stopPicking();
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+      expect(picker.stop).toHaveBeenCalledTimes(1);
     } finally {
       controller.destroy();
+    }
+  });
+
+  it('从 hidden 按快捷键进入选择后点选元素才显示输入框，且保持选择模式直到主动退出', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker });
+    const { editor } = createEditorStub();
+    try {
+      document.body.innerHTML = '<button id="pick-target">确认</button>';
+      const button = document.getElementById('pick-target')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 20, top: 40, right: 100, bottom: 72, width: 80, height: 32, x: 20, y: 40, toJSON: () => ({}) }) as DOMRect;
+
+      controller.attachEditor(editor);
+      pressShortcut();
+      expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
+
+      const anchors: PickAnchor[] = [];
+      controller.onPickAnchor((anchor) => anchors.push(anchor));
+
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+
+      expect(controller.editorVisible).toBe(true);
+      expect(controller.mode).toBe('selecting');
+      expect(anchors).toHaveLength(1);
+
+      // 点击退出按钮或按 Esc 才退出选择模式进入 editing
+      controller.togglePicking();
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('已选元素会绘制半透明黑色蒙版且禁止重复选择，删除标签或清空后恢复可选', async () => {
+    const selectedOverlay = {
+      update: vi.fn(),
+      destroy: vi.fn(),
+    };
+    const copyText = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      selectedOverlay,
+      copyText,
+    });
+    const { editor, calls } = createEditorStub();
+    const toastListener = vi.fn();
+    try {
+      document.body.innerHTML = '<button id="dup-target">提交</button>';
+      const button = document.getElementById('dup-target')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
+      controller.attachEditor(editor);
+      controller.onToast(toastListener);
+      controller.startPicking();
+
+      const pick = (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked.bind(controller);
+
+      // 首次选择：加入已选集合并展示蒙版
+      pick(button, { keepActive: true });
+      expect(controller.isElementSelected(button)).toBe(true);
+      expect(calls.filter((c) => c.type === 'insertContentAt')).toHaveLength(1);
+      const lastOverlayCall = selectedOverlay.update.mock.calls.at(-1);
+      expect(Array.from(lastOverlayCall?.[0] as Iterable<Element>)).toEqual([button]);
+      expect(lastOverlayCall?.[1]).toBe(true);
+
+      // 重复选择同一元素：被拦截，不重复插入
+      pick(button, { keepActive: true });
+      expect(calls.filter((c) => c.type === 'insertContentAt')).toHaveLength(1);
+      expect(toastListener).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tone: 'info' }),
+      );
+
+      // 隐藏窗口时暂时隐藏蒙版，重新打开后恢复显示
+      controller.close();
+      expect(selectedOverlay.update.mock.calls.at(-1)?.[1]).toBe(false);
+      controller.open();
+      expect(selectedOverlay.update.mock.calls.at(-1)?.[1]).toBe(true);
+
+      // 删除编辑器中的标签后，蒙版移除且允许重新选择
+      controller.syncSelectedBlocks([]);
+      expect(controller.isElementSelected(button)).toBe(false);
+      expect(Array.from(selectedOverlay.update.mock.calls.at(-1)?.[0] as Iterable<Element>)).toEqual([]);
+
+      pick(button, { keepActive: false });
+      expect(controller.isElementSelected(button)).toBe(true);
+      expect(calls.filter((c) => c.type === 'insertContentAt')).toHaveLength(2);
+
+      // 复制清空后，清空所有蒙版
+      await controller.copyPrompt();
+      expect(controller.isElementSelected(button)).toBe(false);
+      expect(Array.from(selectedOverlay.update.mock.calls.at(-1)?.[0] as Iterable<Element>)).toEqual([]);
+    } finally {
+      controller.destroy();
+      expect(selectedOverlay.destroy).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -351,6 +463,40 @@ describe('AppController 快捷键', () => {
     } finally {
       controller.destroy();
       host.remove();
+    }
+  });
+
+  it('Esc 在选择态退出选择模式，在普通编辑态关闭输入框，隐藏态不拦截', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker });
+    try {
+      // hidden 态不拦截原网页 Esc
+      const hiddenEsc = pressKeys({ code: 'Escape', key: 'Escape' });
+      expect(hiddenEsc.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('hidden');
+
+      // 从 hidden 进入 selecting（未选元素），按 Esc 退出选择并回到 hidden
+      controller.startPicking();
+      const pickEsc = pressKeys({ code: 'Escape', key: 'Escape' });
+      expect(pickEsc.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('hidden');
+
+      // 打开编辑态后切入选择态，第一次 Esc 退出选择回到 editing，第二次 Esc 关闭输入框
+      controller.open();
+      controller.togglePicking();
+      expect(controller.mode).toBe('selecting');
+
+      const exitPickEsc = pressKeys({ code: 'Escape', key: 'Escape' });
+      expect(exitPickEsc.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+
+      const closeEsc = pressKeys({ code: 'Escape', key: 'Escape' });
+      expect(closeEsc.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+    } finally {
+      controller.destroy();
     }
   });
 });
@@ -548,6 +694,40 @@ describe('AppController 复制与扩展指令', () => {
     }
   });
 
+  it('copyPrompt 传入 closeOnSuccess 时复制成功后自动关闭输入框并触发包含字符数的 Toast，失败时保持打开', async () => {
+    const copyText = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      copyText,
+      getPagePath: () => '/checkout',
+    });
+    const { editor } = createEditorStub();
+    const toastListener = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.onToast(toastListener);
+      controller.open();
+
+      const okResult = await controller.copyPrompt({ closeOnSuccess: true });
+      expect(okResult.ok).toBe(true);
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+      expect(toastListener).toHaveBeenCalledWith({
+        message: '复制成功，已复制 3 个字符',
+        tone: 'success',
+      });
+
+      // 内容已清空，再次回车复制返回 empty-content 且不关闭输入框
+      controller.open();
+      const emptyResult = await controller.copyPrompt({ closeOnSuccess: true });
+      expect(emptyResult.ok).toBe(false);
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+    } finally {
+      controller.destroy();
+    }
+  });
+
   it('copyPrompt 写入剪贴板失败时不清空输入框', async () => {
     const copyText = vi.fn(async () => false);
     const controller = new AppController({
@@ -608,8 +788,8 @@ describe('AppController 复制与扩展指令', () => {
       expect(controller.handleCommand('complete-copy')).toEqual({ ok: true, mode: 'selecting' });
       expect(commands.clearContent).toHaveBeenCalledWith(true);
 
-      // selecting -> editing
-      expect(controller.handleCommand('stop-picking')).toEqual({ ok: true, mode: 'editing' });
+      // 未选元素直接 stop-picking 时回到 hidden
+      expect(controller.handleCommand('stop-picking')).toEqual({ ok: true, mode: 'hidden' });
       expect(picker.stop).toHaveBeenCalledTimes(1);
     } finally {
       controller.destroy();

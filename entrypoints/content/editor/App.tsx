@@ -3,7 +3,6 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import {
   DEFAULT_WINDOW_STATE,
   EDITOR_BOTTOM_OFFSET,
-  EDITOR_COLLAPSED_HEIGHT,
   EDITOR_CONTENT_VERTICAL_PADDING,
   EDITOR_CORNER_RADIUS,
   EDITOR_MIN_HEIGHT,
@@ -15,7 +14,6 @@ import type { EditorWindowState, ToastTone } from '../../../core/types';
 import { clamp } from '../../../core/utils';
 import type { AppController } from '../app-controller';
 import { EditorWindow } from './Editor';
-import { StatusStrip } from './components/StatusStrip';
 import { computeAnchoredPosition, type AnchoredPosition } from './positioning';
 
 interface ToastState {
@@ -25,9 +23,9 @@ interface ToastState {
 }
 
 const toastToneClasses: Record<ToastTone, string> = {
-  success: 'border-emerald-500/40 bg-emerald-950/95 text-emerald-300',
-  error: 'border-red-500/40 bg-red-950/95 text-red-300',
-  info: 'border-neutral-600/60 bg-neutral-900/95 text-neutral-300',
+  success: 'border-[#0f1419] bg-[#0f1419]/95 text-white',
+  error: 'border-[#0f1419] bg-[#0f1419]/95 text-white',
+  info: 'border-[#cfd9de] bg-white/95 text-[#0f1419]',
 };
 
 export function App({ controller }: { controller: AppController }) {
@@ -36,11 +34,15 @@ export function App({ controller }: { controller: AppController }) {
     controller.getModeSnapshot,
     controller.getModeSnapshot,
   );
+  const editorVisible = useSyncExternalStore(
+    controller.subscribe,
+    controller.getEditorVisibleSnapshot,
+    controller.getEditorVisibleSnapshot,
+  );
 
   const [windowState, setWindowState] = useState<EditorWindowState>(DEFAULT_WINDOW_STATE);
   const [windowStateLoaded, setWindowStateLoaded] = useState(false);
-  const [contentHeight, setContentHeight] = useState(23);
-  const [isResizing, setIsResizing] = useState(false);
+  const [contentHeight, setContentHeight] = useState(36);
   const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
   const [toast, setToast] = useState<ToastState | null>(null);
   /** 选择元素后的自动定位；为空时回退到保存位置或默认底部居中 */
@@ -50,12 +52,12 @@ export function App({ controller }: { controller: AppController }) {
   /** 渲染期间更新的最新尺寸，供锚点回调（异步）读取 */
   const geometryRef = useRef({ width: 0, height: 0, viewportWidth: 0, viewportHeight: 0 });
 
-  // 恢复窗口位置、尺寸与折叠状态
+  // 恢复窗口位置与尺寸（已移除折叠功能，兼容旧数据时强制保持展开）
   useEffect(() => {
     let cancelled = false;
     void loadWindowState().then((stored) => {
       if (cancelled) return;
-      if (stored) setWindowState(stored);
+      if (stored) setWindowState({ ...stored, collapsed: false });
       setWindowStateLoaded(true);
     });
     return () => {
@@ -120,18 +122,22 @@ export function App({ controller }: { controller: AppController }) {
           return next;
         });
       };
-      // 延后一帧，读取插入标签后的最新高度
+      // 先同步定位一次，保证首次显示时直接落在目标元素下方不闪跳
+      apply();
+      // 延后一帧，读取插入标签后的最新高度再微调
       requestAnimationFrame(apply);
       // 后台页面 rAF 可能被节流，定时器兜底（重复设置会被去重）
       setTimeout(apply, 80);
     });
   }, [controller]);
 
-  // 拖动状态条移动编辑器
+  // 按住顶部三道横杠拖动条（或外框空白区域）移动编辑器
   const handleDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('button, a, input, textarea, select')) return;
+    if (target?.closest('button, a, input, textarea, select, .ProseMirror')) {
+      return;
+    }
 
     const element = containerRef.current;
     if (!element) return;
@@ -167,44 +173,6 @@ export function App({ controller }: { controller: AppController }) {
     window.addEventListener('pointerup', handleUp);
   }, []);
 
-  // 拖动胶囊顶部边缘调整高度
-  const handleResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
-    const element = containerRef.current;
-    if (!element) return;
-    event.preventDefault();
-    event.stopPropagation();
-
-    const rect = element.getBoundingClientRect();
-    const startY = event.clientY;
-    const bottom = rect.bottom;
-    const maxHeight = Math.max(window.innerHeight * 0.85, EDITOR_MIN_HEIGHT);
-    setIsResizing(true);
-
-    const handleMove = (moveEvent: PointerEvent) => {
-      const proposedTop = rect.top + (moveEvent.clientY - startY);
-      const minTop = Math.max(bottom - maxHeight, 8);
-      const maxTop = bottom - EDITOR_MIN_HEIGHT;
-      const top = clamp(proposedTop, Math.min(minTop, maxTop), maxTop);
-      const height = clamp(bottom - top, EDITOR_MIN_HEIGHT, maxHeight);
-      setWindowState((state) => ({
-        ...state,
-        position: { left: rect.left, top },
-        height,
-        collapsed: false,
-      }));
-    };
-
-    const handleUp = () => {
-      setIsResizing(false);
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleUp);
-    };
-
-    window.addEventListener('pointermove', handleMove);
-    window.addEventListener('pointerup', handleUp);
-  }, []);
-
   // 浏览器窗口缩放时，确保编辑器仍在可视范围内
   useEffect(() => {
     const handleWindowResize = () => {
@@ -225,12 +193,10 @@ export function App({ controller }: { controller: AppController }) {
     return () => window.removeEventListener('resize', handleWindowResize);
   }, []);
 
-  // 显示高度：内容越多越高，且不低于用户拖动设定的最小高度
+  // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整
   const maxCapsuleHeight = Math.max(Math.round(viewportHeight * 0.85), EDITOR_MIN_HEIGHT);
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;
-  const capsuleHeight = windowState.collapsed
-    ? EDITOR_COLLAPSED_HEIGHT
-    : clamp(Math.max(windowState.height, contentBasedHeight), EDITOR_MIN_HEIGHT, maxCapsuleHeight);
+  const capsuleHeight = clamp(contentBasedHeight, EDITOR_MIN_HEIGHT, maxCapsuleHeight);
 
   geometryRef.current = {
     width: windowState.width,
@@ -248,8 +214,7 @@ export function App({ controller }: { controller: AppController }) {
     // 固定圆角的短矩形，不随高度变化
     borderRadius: `${EDITOR_CORNER_RADIUS}px`,
     pointerEvents: 'auto',
-    // 高度变化使用带回弹的非线性过渡；拖动调整高度时关闭过渡，保证跟手
-    transition: isResizing ? 'none' : 'height 280ms cubic-bezier(0.34, 1.56, 0.64, 1)',
+    transition: 'height 280ms cubic-bezier(0.34, 1.56, 0.64, 1)',
   };
 
   if (anchorPosition) {
@@ -269,53 +234,70 @@ export function App({ controller }: { controller: AppController }) {
     containerStyle.transform = 'translateX(-50%)';
   }
 
-  if (mode === 'hidden') {
+  if (!editorVisible) {
     containerStyle.display = 'none';
   }
 
   return (
-    <div
-      ref={containerRef}
-      className="vpb-window fixed border border-white/[0.08] bg-[#212327]/95 font-sans text-neutral-200 shadow-[0_16px_60px_rgba(0,0,0,0.5)] backdrop-blur-md"
-      style={containerStyle}
-      data-vpb-window=""
-    >
-      <StatusStrip
-        collapsed={windowState.collapsed}
-        onDragStart={handleDragStart}
-        onClear={() => controller.clear()}
-        onToggleCollapse={() =>
-          setWindowState((state) => ({ ...state, collapsed: !state.collapsed }))
-        }
-        onClose={() => controller.close()}
-      />
-
-      {!windowState.collapsed && (
+    <>
+      <div
+        ref={containerRef}
+        onPointerDown={handleDragStart}
+        className="vpb-window fixed flex flex-col border border-[#cfd9de] bg-white/95 font-sans text-[#0f1419] shadow-[0_10px_36px_rgba(15,20,25,0.16)] backdrop-blur-md"
+        style={containerStyle}
+        data-vpb-window=""
+      >
+        {/* 顶部三道横杠拖动边框：清晰提示此处可按住拖动位置 */}
         <div
-          className="absolute inset-x-12 top-0 z-20 h-2 cursor-ns-resize rounded-full hover:bg-sky-500/30"
-          onPointerDown={handleResizeStart}
-          title="拖动调整高度"
-          data-vpb-resize-handle=""
-        />
-      )}
+          onPointerDown={handleDragStart}
+          title="按住拖动输入框"
+          aria-label="拖动输入框位置"
+          data-vpb-drag-handle=""
+          className="group flex h-3.5 w-full shrink-0 cursor-grab select-none items-center justify-center rounded-t-[11px] border-b border-[#eff3f4] bg-[#f7f9f9] transition-colors hover:bg-[#eff3f4] active:cursor-grabbing"
+        >
+          <span className="flex flex-col gap-[2px]" aria-hidden="true">
+            <span className="block h-[1px] w-7 rounded-full bg-[#b8c4ca] transition-colors group-hover:bg-[#536471]" />
+            <span className="block h-[1px] w-7 rounded-full bg-[#b8c4ca] transition-colors group-hover:bg-[#536471]" />
+            <span className="block h-[1px] w-7 rounded-full bg-[#b8c4ca] transition-colors group-hover:bg-[#536471]" />
+          </span>
+        </div>
 
-      <EditorWindow
-        controller={controller}
-        mode={mode}
-        collapsed={windowState.collapsed}
-        onContentHeightChange={handleContentHeightChange}
-      />
+        <div className="min-h-0 flex-1">
+          <EditorWindow
+            controller={controller}
+            mode={mode}
+            onContentHeightChange={handleContentHeightChange}
+          />
+        </div>
 
-      {toast && (
+        {toast && editorVisible && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={[
+              'pointer-events-none absolute -top-9 left-1/2 z-40 max-w-[90%] -translate-x-1/2 truncate rounded-full border px-3 py-1 text-[11px] shadow-md',
+              toastToneClasses[toast.tone],
+            ].join(' ')}
+          >
+            {toast.message}
+          </div>
+        )}
+      </div>
+
+      {/* 输入框关闭后（如按回车复制并关闭），仍独立展示轻量 Toast 反馈 */}
+      {toast && !editorVisible && (
         <div
+          role="status"
+          aria-live="polite"
+          style={{ position: 'fixed', zIndex: UI_Z_INDEX }}
           className={[
-            'pointer-events-none absolute -top-14 left-1/2 z-40 max-w-[80%] -translate-x-1/2 truncate rounded-full border px-3 py-1.5 text-[11px] shadow-lg',
+            'pointer-events-none fixed left-1/2 top-5 max-w-[85vw] -translate-x-1/2 truncate rounded-full border px-3.5 py-1.5 font-sans text-[12px] font-medium shadow-[0_8px_24px_rgba(15,20,25,0.22)]',
             toastToneClasses[toast.tone],
           ].join(' ')}
         >
           {toast.message}
         </div>
       )}
-    </div>
+    </>
   );
 }

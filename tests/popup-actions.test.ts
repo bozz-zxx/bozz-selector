@@ -221,7 +221,7 @@ describe('popup actions', () => {
 });
 
 describe('Popup UI 精简三按钮排版', () => {
-  it('默认仅渲染品牌标题栏与三个竖向按钮，无冗余文案和常驻状态框', async () => {
+  it('默认仅渲染品牌栏、主按钮（含快捷键）、复制与底部设置按钮，无冗余文案和常驻状态框', async () => {
     runtimeMock.sendMessage.mockResolvedValue({ ok: true, mode: 'hidden' });
 
     const container = document.createElement('div');
@@ -235,6 +235,7 @@ describe('Popup UI 精简三按钮排版', () => {
     const buttons = Array.from(container.querySelectorAll('button'));
     expect(buttons).toHaveLength(3);
     expect(buttons[0]?.textContent).toContain('选择元素');
+    expect(buttons[0]?.textContent).toMatch(/Alt\+Shift\+X|Option\+Shift\+X/);
     expect(buttons[1]?.textContent).toContain('复制');
     expect(buttons[2]?.textContent).toContain('设置');
 

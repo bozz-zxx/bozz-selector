@@ -1,13 +1,17 @@
 import { HighlightLayer } from './highlight-layer';
 
 export interface ElementPickOptions {
-  /** 按住 Ctrl / Cmd 点击时为 true：保持选择模式，继续多选 */
+  /** 选中元素后是否保持选择模式（现默认持续保持，直到用户主动退出或按 Esc） */
   keepActive: boolean;
 }
 
 export interface ElementPickerOptions {
   /** 返回插件在页面中的 shadow host，用于忽略插件自身元素 */
   getPluginRoot: () => Element | null;
+  /** 判断目标元素是否已被选择过；已选元素不可再次选择 */
+  isElementSelected?: (element: Element) => boolean;
+  /** 用户点击已选择过的元素时的反馈回调 */
+  onAlreadySelected?: (element: Element) => void;
   /** 用户点击选中了某个元素 */
   onPick: (element: Element, options: ElementPickOptions) => void;
   /** 用户按 Esc 取消选择 */
@@ -24,8 +28,6 @@ export class ElementPicker {
   private overlay: HighlightLayer;
   private readonly options: ElementPickerOptions;
   private previousCursor: { value: string; priority: string } | null = null;
-  /** 在按下阶段记录 Ctrl / Cmd 状态，避免个别环境下 click 事件丢失修饰键 */
-  private modifierPressed = false;
 
   constructor(options: ElementPickerOptions) {
     this.options = options;
@@ -39,7 +41,6 @@ export class ElementPicker {
   start(): void {
     if (this.active) return;
     this.active = true;
-    this.modifierPressed = false;
 
     document.addEventListener('mousemove', this.handleMouseMove, true);
     document.addEventListener('mousedown', this.blockEvent, true);
@@ -90,6 +91,7 @@ export class ElementPicker {
     const candidate = path[0] ?? event.target;
     if (!(candidate instanceof Element)) return null;
     if (candidate === document.documentElement) return null;
+    if (candidate.closest('[data-vpb-highlight], [data-vpb-selected]')) return null;
     return candidate;
   }
 
@@ -97,9 +99,16 @@ export class ElementPicker {
     if (!this.active) return;
     const target = this.resolveTarget(event);
     if (!target) {
+      this.setCursorStyle('crosshair');
       this.setTarget(null);
       return;
     }
+    if (this.options.isElementSelected?.(target)) {
+      this.setCursorStyle('not-allowed');
+      this.setTarget(null);
+      return;
+    }
+    this.setCursorStyle('crosshair');
     this.setTarget(target);
   };
 
@@ -121,11 +130,6 @@ export class ElementPicker {
     if (!this.active) return;
     if (this.pathContainsPlugin(event)) return;
 
-    if (event.type === 'mousedown' || event.type === 'pointerdown') {
-      const mouseEvent = event as MouseEvent;
-      this.modifierPressed = Boolean(mouseEvent.ctrlKey || mouseEvent.metaKey);
-    }
-
     event.preventDefault();
     event.stopPropagation();
   };
@@ -137,17 +141,18 @@ export class ElementPicker {
     const target = this.resolveTarget(event);
     if (!target) return;
 
-    // Ctrl / Cmd + 点击：多选，不退出选择模式
-    const keepActive = event.ctrlKey || event.metaKey || this.modifierPressed;
-
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
 
-    if (!keepActive) {
-      this.stop();
+    // 已选择过的元素禁止重复选择，保持当前选择模式以便继续选其他元素
+    if (this.options.isElementSelected?.(target)) {
+      this.options.onAlreadySelected?.(target);
+      return;
     }
-    this.options.onPick(target, { keepActive });
+
+    // 选中元素后不主动退出选择模式，仅在用户点击退出按钮或按 Esc 时退出
+    this.options.onPick(target, { keepActive: true });
   };
 
   private handleKeyDown = (event: KeyboardEvent): void => {
@@ -169,6 +174,14 @@ export class ElementPicker {
       root.style.setProperty('cursor', 'crosshair', 'important');
     } catch {
       this.previousCursor = null;
+    }
+  }
+
+  private setCursorStyle(cursor: 'crosshair' | 'not-allowed'): void {
+    try {
+      document.documentElement.style.setProperty('cursor', cursor, 'important');
+    } catch {
+      // ignore
     }
   }
 

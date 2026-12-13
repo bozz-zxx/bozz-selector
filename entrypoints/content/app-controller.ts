@@ -15,6 +15,7 @@ import type {
 } from '../../core/types';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
+import { SelectedOverlayLayer } from './picker/selected-overlay';
 
 /** 可替换的选择器接口，便于单元测试注入 stub */
 export interface PickerLike {
@@ -22,6 +23,12 @@ export interface PickerLike {
   stop(): void;
   destroy(): void;
   readonly isActive?: boolean;
+}
+
+/** 可替换的已选元素蒙版接口，便于单元测试注入 stub */
+export interface SelectedOverlayLike {
+  update(elements: Iterable<Element>, visible: boolean): void;
+  destroy(): void;
 }
 
 /** 最近一次选中元素在视口中的位置，供编辑器自动定位 */
@@ -60,6 +67,8 @@ export type CopyPromptResult =
 
 export interface AppControllerOptions {
   picker?: PickerLike;
+  /** 已选元素的半透明蒙版层实现，便于单元测试注入 */
+  selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
   /** 剪贴板写入实现，便于单元测试注入 */
@@ -74,13 +83,20 @@ export interface AppControllerOptions {
  */
 export class AppController {
   private modeValue: AppMode = 'hidden';
+  /** 悬浮输入框当前是否可见：从 hidden 直接进入选择模式时先隐藏，选中元素后再在元素下方展开 */
+  private editorVisibleValue = false;
   private readonly listeners = new Set<() => void>();
   private readonly toastListeners = new Set<(toast: ToastMessage) => void>();
   private readonly anchorListeners = new Set<(anchor: PickAnchor) => void>();
+  /** 当前仍存在于编辑器中的 blockId -> 页面元素映射 */
+  private readonly selectedElements = new Map<string, Element>();
+  /** 本标签页内曾选过的 blockId -> 页面元素缓存，用于撤销删除标签时恢复蒙版 */
+  private readonly knownElements = new Map<string, Element>();
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
   private readonly picker: PickerLike;
+  private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
   private readonly getPagePath: () => string;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
@@ -89,12 +105,15 @@ export class AppController {
     this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
+    this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
     this.picker =
       options.picker ??
       new ElementPicker({
         getPluginRoot: () => this.pluginHost,
+        isElementSelected: (element) => this.isElementSelected(element),
+        onAlreadySelected: () => this.emitToast('该元素已选择，无法重复选择', 'info'),
         onPick: (element, pickOptions) => this.handleElementPicked(element, pickOptions),
-        onCancel: () => this.setMode('editing'),
+        onCancel: () => this.stopPicking(),
       });
     this.keydownHandler = this.handleKeyDown;
     document.addEventListener('keydown', this.keydownHandler, true);
@@ -102,6 +121,35 @@ export class AppController {
 
   get mode(): AppMode {
     return this.modeValue;
+  }
+
+  get editorVisible(): boolean {
+    return this.editorVisibleValue;
+  }
+
+  /** 判断某个页面元素当前是否已被选择（存在于编辑器内容中） */
+  isElementSelected(element: Element): boolean {
+    for (const [blockId, selected] of this.selectedElements.entries()) {
+      if (!selected.isConnected) {
+        this.selectedElements.delete(blockId);
+        continue;
+      }
+      if (selected === element) return true;
+    }
+    return false;
+  }
+
+  /** 根据编辑器当前文档中的元素块 ID 同步已选元素集合与页面蒙版 */
+  syncSelectedBlocks(blockIds: Iterable<string>): void {
+    const activeIds = new Set(blockIds);
+    this.selectedElements.clear();
+    for (const blockId of activeIds) {
+      const element = this.knownElements.get(blockId);
+      if (element && element.isConnected) {
+        this.selectedElements.set(blockId, element);
+      }
+    }
+    this.refreshSelectedOverlay();
   }
 
   /** 更新快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
@@ -118,6 +166,8 @@ export class AppController {
   };
 
   getModeSnapshot = (): AppMode => this.modeValue;
+
+  getEditorVisibleSnapshot = (): boolean => this.editorVisibleValue;
 
   onToast = (listener: (toast: ToastMessage) => void): (() => void) => {
     this.toastListeners.add(listener);
@@ -148,20 +198,29 @@ export class AppController {
 
   setMode(mode: AppMode): void {
     if (mode === this.modeValue) return;
+    const previousMode = this.modeValue;
     this.modeValue = mode;
 
     if (mode === 'selecting') {
+      // 从 hidden 直接开始选择时不预先弹出输入框，选中元素后再展开；
+      // 若输入框原本处于打开状态（editing），则保持可见方便继续补充元素。
+      this.editorVisibleValue = previousMode !== 'hidden' && this.editorVisibleValue;
       this.picker.start();
-      // 进入选择模式后保持编辑器焦点：点击页面元素会被 picker 阻止默认聚焦，
-      // 因此不会打断多选，同时用户随时可以直接打字。
-      this.focusEditorSoon();
+      if (this.editorVisibleValue) {
+        // 输入框已可见时保持编辑器焦点，方便多选间隙随时打字
+        this.focusEditorSoon();
+      }
     } else {
       this.picker.stop();
       if (mode === 'editing') {
+        this.editorVisibleValue = true;
         // 打开编辑器或退出选择模式后，输入框自动获取焦点
         this.focusEditorSoon();
+      } else {
+        this.editorVisibleValue = false;
       }
     }
+    this.refreshSelectedOverlay();
     this.emit();
   }
 
@@ -169,6 +228,10 @@ export class AppController {
     if (this.modeValue === 'hidden') {
       this.setMode('editing');
     } else {
+      if (!this.editorVisibleValue) {
+        this.editorVisibleValue = true;
+        this.emit();
+      }
       this.focusEditorSoon();
     }
   }
@@ -185,7 +248,7 @@ export class AppController {
     if (this.modeValue === 'editing') {
       this.setMode('selecting');
     } else if (this.modeValue === 'selecting') {
-      this.setMode('editing');
+      this.stopPicking();
     }
   }
 
@@ -194,12 +257,16 @@ export class AppController {
   }
 
   stopPicking(): void {
-    if (this.modeValue === 'selecting') this.setMode('editing');
+    if (this.modeValue !== 'selecting') return;
+    // 若进入选择模式前输入框是隐藏的且本次未选中任何元素，退出选择时回到 hidden
+    this.setMode(this.editorVisibleValue ? 'editing' : 'hidden');
   }
 
   clear(): void {
     if (!this.editor || this.editor.isDestroyed) return;
     this.editor.chain().focus().clearContent(true).run();
+    this.selectedElements.clear();
+    this.refreshSelectedOverlay();
     this.emitToast('已清空编辑器，可使用 Ctrl+Z 撤销', 'success');
   }
 
@@ -250,12 +317,14 @@ export class AppController {
     if (!editor || editor.isDestroyed) return false;
     const charCount = promptLength ?? buildPromptText(editor.getJSON()).length;
     editor.commands.clearContent(true);
-    this.emitToast(`已复制提示词（${charCount} 字），输入框已清空`, 'success');
+    this.selectedElements.clear();
+    this.refreshSelectedOverlay();
+    this.emitToast(`复制成功，已复制 ${charCount} 个字符`, 'success');
     return true;
   }
 
-  /** 在页面上下文内执行完整复制流程（悬浮编辑器复制按钮使用） */
-  async copyPrompt(): Promise<CopyPromptResult> {
+  /** 在页面上下文内执行完整复制流程（悬浮编辑器复制按钮及回车提交使用） */
+  async copyPrompt(options?: { closeOnSuccess?: boolean }): Promise<CopyPromptResult> {
     const prepared = this.prepareCopy();
     if (!prepared.ok) {
       this.emitToast(prepared.error, prepared.errorCode === 'empty-content' ? 'info' : 'error');
@@ -265,6 +334,9 @@ export class AppController {
     const succeeded = await this.copyText(prepared.copyText);
     if (succeeded) {
       this.completeCopy(prepared.charCount);
+      if (options?.closeOnSuccess) {
+        this.close();
+      }
       return { ok: true, charCount: prepared.charCount };
     }
 
@@ -371,6 +443,9 @@ export class AppController {
   destroy(): void {
     document.removeEventListener('keydown', this.keydownHandler, true);
     this.picker.destroy();
+    this.selectedOverlay.destroy();
+    this.selectedElements.clear();
+    this.knownElements.clear();
     this.editor = null;
     this.pluginHost = null;
     this.listeners.clear();
@@ -378,15 +453,35 @@ export class AppController {
     this.anchorListeners.clear();
   }
 
-  private handleElementPicked(element: Element, options: ElementPickOptions): void {
+  private refreshSelectedOverlay(): void {
+    const shouldShow = this.modeValue !== 'hidden';
+    this.selectedOverlay.update(this.selectedElements.values(), shouldShow);
+  }
+
+  private handleElementPicked(element: Element, _options: ElementPickOptions): void {
+    if (this.isElementSelected(element)) {
+      this.emitToast('该元素已选择，无法重复选择', 'info');
+      return;
+    }
+
     try {
       if (!element.isConnected) {
         throw new Error('目标元素已从页面中移除');
       }
       const rect = element.getBoundingClientRect();
       const snapshot = extractElementSnapshot(element);
+      // 先预注册到 knownElements，确保 insertSnapshot 同步触发 onUpdate 时能立即命中
+      this.knownElements.set(snapshot.id, element);
       const inserted = this.insertSnapshot(snapshot);
-      if (inserted) {
+      if (!inserted) {
+        this.knownElements.delete(snapshot.id);
+      } else {
+        this.selectedElements.set(snapshot.id, element);
+        this.refreshSelectedOverlay();
+
+        const revealed = !this.editorVisibleValue;
+        this.editorVisibleValue = true;
+        // 先通知锚点位置，再触发显示渲染，避免输入框首次出现在屏幕底部闪跳
         this.emitAnchor({
           left: rect.left,
           top: rect.top,
@@ -395,21 +490,16 @@ export class AppController {
           width: rect.width,
           height: rect.height,
         });
-        this.emitToast(
-          options.keepActive
-            ? `已插入 <${snapshot.tagName}>，按住 Ctrl 可继续多选`
-            : `已插入 <${snapshot.tagName}> 元素`,
-          'success',
-        );
+        if (revealed) {
+          this.emit();
+        }
+        this.emitToast(`已插入 <${snapshot.tagName}> 元素`, 'success');
       }
     } catch (error) {
       this.emitToast(error instanceof Error ? error.message : '元素信息提取失败', 'error');
     } finally {
-      if (!options.keepActive) {
-        this.setMode('editing');
-      } else {
-        // Ctrl 多选期间也保持编辑器焦点：picker 会阻止页面元素的默认聚焦行为，
-        // 继续点击不会打断输入。
+      // 选中元素后保持选择模式不主动退出，同时保持编辑器焦点方便随时输入文字
+      if (this.editorVisibleValue) {
         this.focusEditorSoon();
       }
     }
@@ -424,7 +514,7 @@ export class AppController {
   /** 让输入框获得焦点（延后到当前点击事件处理完成） */
   private focusEditorSoon(): void {
     const focusNow = () => {
-      if (this.modeValue === 'hidden') return;
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
       const editor = this.editor;
       if (!editor || editor.isDestroyed) return;
       // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
@@ -451,7 +541,7 @@ export class AppController {
    */
   private ensureEditorFocus(editor: Editor): void {
     setTimeout(() => {
-      if (this.modeValue === 'hidden') return;
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
       const current = this.editor;
       if (!current || current.isDestroyed || current !== editor) return;
       if (!current.view.hasFocus()) {
@@ -461,6 +551,24 @@ export class AppController {
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {
+    // Esc：选择态退出选择模式，普通编辑态直接关闭输入框；隐藏态不拦截原网页
+    if (event.key === 'Escape' && !event.repeat && !event.isComposing) {
+      if (this.modeValue === 'selecting') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.stopPicking();
+        return;
+      }
+      if (this.modeValue === 'editing') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.close();
+        return;
+      }
+    }
+
     // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
     if (!matchesShortcut(event, this.shortcut)) return;
 

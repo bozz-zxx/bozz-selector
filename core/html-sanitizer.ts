@@ -3,11 +3,13 @@ export function isCssResourceElement(element: Element): boolean {
   const tag = element.tagName.toLowerCase();
   if (tag === 'style') return true;
   if (tag !== 'link') return false;
-  const rel = element.getAttribute('rel') ?? '';
-  return rel
+  const tokens = (element.getAttribute('rel') ?? '')
     .trim()
     .split(/\s+/)
-    .some((token) => token.toLowerCase() === 'stylesheet');
+    .map((token) => token.toLowerCase());
+  if (tokens.includes('stylesheet')) return true;
+  const asAttr = (element.getAttribute('as') ?? '').trim().toLowerCase();
+  return tokens.includes('preload') && asAttr === 'style';
 }
 
 /** 移除元素上的 CSS 钩子属性；保留 id、data-*、href 等结构/语义属性。 */

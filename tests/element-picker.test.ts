@@ -84,7 +84,7 @@ describe('ElementPicker 交互', () => {
     }
   });
 
-  it('点击目标元素时阻止默认行为并回调 onPick', () => {
+  it('点击目标元素时阻止默认行为、回调 onPick 且保持选择模式不主动退出', () => {
     document.body.innerHTML = '<button id="target">登录</button>';
     const onPick = vi.fn();
     const picker = createPicker({ onPick });
@@ -94,37 +94,41 @@ describe('ElementPicker 交互', () => {
       const clickEvent = new MouseEvent('click', { bubbles: true, cancelable: true });
       button.dispatchEvent(clickEvent);
 
-      expect(onPick).toHaveBeenCalledWith(button, { keepActive: false });
+      expect(onPick).toHaveBeenCalledWith(button, { keepActive: true });
       expect(clickEvent.defaultPrevented).toBe(true);
-      expect(picker.isActive).toBe(false);
+      expect(picker.isActive).toBe(true);
     } finally {
       picker.destroy();
     }
   });
 
-  it('按住 Ctrl 点击保持选择模式，支持连续多选', () => {
+  it('无需按修饰键即可连续点选多个元素，直到按 Esc 才退出选择模式', () => {
     document.body.innerHTML = `
       <button id="first">登录</button>
       <button id="second">注册</button>
     `;
     const onPick = vi.fn();
-    const picker = createPicker({ onPick });
+    const onCancel = vi.fn();
+    const picker = createPicker({ onPick, onCancel });
     const first = document.getElementById('first')!;
     const second = document.getElementById('second')!;
     try {
       picker.start();
-      first.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      first.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       expect(picker.isActive).toBe(true);
       expect(onPick).toHaveBeenLastCalledWith(first, { keepActive: true });
 
-      second.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+      second.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       expect(picker.isActive).toBe(true);
       expect(onPick).toHaveBeenCalledTimes(2);
+      expect(onPick).toHaveBeenLastCalledWith(second, { keepActive: true });
 
-      // 不按 Ctrl 点击最后一个元素，正常退出
-      second.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      // 只有按 Esc（或手动 stop）才退出选择模式
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
       expect(picker.isActive).toBe(false);
-      expect(onPick).toHaveBeenLastCalledWith(second, { keepActive: false });
+      expect(onCancel).toHaveBeenCalledTimes(1);
     } finally {
       picker.destroy();
     }
@@ -155,6 +159,45 @@ describe('ElementPicker 交互', () => {
       const event = new MouseEvent('click', { bubbles: true, cancelable: true });
       host.dispatchEvent(event);
       expect(onPick).not.toHaveBeenCalled();
+      expect(picker.isActive).toBe(true);
+    } finally {
+      picker.destroy();
+    }
+  });
+
+  it('已选择过的元素不可再次选择，悬停显示禁止光标且点击不退出选择模式', () => {
+    document.body.innerHTML = `
+      <button id="picked">已选按钮</button>
+      <button id="fresh">未选按钮</button>
+    `;
+    const picked = document.getElementById('picked')!;
+    const fresh = document.getElementById('fresh')!;
+    const onPick = vi.fn();
+    const onAlreadySelected = vi.fn();
+    const picker = createPicker({
+      isElementSelected: (el) => el === picked,
+      onAlreadySelected,
+      onPick,
+    });
+    try {
+      picker.start();
+
+      picked.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      expect(document.documentElement.style.getPropertyValue('cursor')).toBe('not-allowed');
+
+      const clickPicked = new MouseEvent('click', { bubbles: true, cancelable: true });
+      picked.dispatchEvent(clickPicked);
+      expect(clickPicked.defaultPrevented).toBe(true);
+      expect(onPick).not.toHaveBeenCalled();
+      expect(onAlreadySelected).toHaveBeenCalledWith(picked);
+      expect(picker.isActive).toBe(true);
+
+      // 移动到未选元素时恢复 crosshair，并可正常选中
+      fresh.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      expect(document.documentElement.style.getPropertyValue('cursor')).toBe('crosshair');
+
+      fresh.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(onPick).toHaveBeenCalledWith(fresh, { keepActive: true });
       expect(picker.isActive).toBe(true);
     } finally {
       picker.destroy();

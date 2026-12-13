@@ -1,4 +1,7 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { browser } from 'wxt/browser';
+import { BrandLogoBadge } from '../../core/brand-logo';
+import { PRODUCT_NAME } from '../../core/constants';
 import {
   DEFAULT_SHORTCUT,
   formatShortcut,
@@ -22,15 +25,25 @@ interface Feedback {
 }
 
 const feedbackClasses: Record<FeedbackTone, string> = {
-  success: 'border-emerald-500/30 bg-emerald-950/30 text-emerald-300',
-  error: 'border-red-500/40 bg-red-950/40 text-red-300',
-  info: 'border-sky-500/30 bg-sky-950/30 text-sky-300',
+  success: 'border-[#cfd9de] bg-[#f7f9f9] text-[#0f1419]',
+  error: 'border-[#0f1419]/40 bg-[#f7f9f9] text-[#0f1419]',
+  info: 'border-[#eff3f4] bg-[#f7f9f9] text-[#536471]',
 };
+
+function getExtensionVersion(): string {
+  try {
+    const manifest = browser.runtime?.getManifest?.();
+    if (manifest?.version) return `V ${manifest.version}`;
+  } catch {
+    // ignore
+  }
+  return 'V 0.1.0';
+}
 
 export function App() {
   const [isMac] = useState(() => isMacPlatform());
+  const [version] = useState(() => getExtensionVersion());
   const [saved, setSaved] = useState<ShortcutConfig>(DEFAULT_SHORTCUT);
-  const [draft, setDraft] = useState<ShortcutConfig>(DEFAULT_SHORTCUT);
   const [loaded, setLoaded] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingPreview, setRecordingPreview] = useState('');
@@ -45,7 +58,6 @@ export function App() {
       if (cancelled) return;
       const config = stored ?? { ...DEFAULT_SHORTCUT };
       setSaved(config);
-      setDraft(config);
       setLoaded(true);
     })();
     return () => {
@@ -53,7 +65,28 @@ export function App() {
     };
   }, []);
 
-  // 录制期间在 window 捕获阶段拦截按键，避免触发页面自身的快捷键
+  const commitShortcut = useCallback(
+    async (candidate: ShortcutConfig, successMessage?: string): Promise<void> => {
+      setSaving(true);
+      const ok = await saveShortcutConfig(candidate);
+      setSaving(false);
+      if (ok) {
+        const next = { ...candidate };
+        setSaved(next);
+        setFeedback({
+          tone: 'success',
+          message:
+            successMessage ??
+            `已保存为 ${formatShortcut(next, isMac)}，所有已打开网页立即生效。`,
+        });
+      } else {
+        setFeedback({ tone: 'error', message: '保存失败，请重试。' });
+      }
+    },
+    [isMac],
+  );
+
+  // 录制期间在 window 捕获阶段拦截按键，录制合法组合后立即自动保存生效
   useEffect(() => {
     if (!recording) return;
 
@@ -108,20 +141,29 @@ export function App() {
         return;
       }
 
-      setDraft(candidate);
       setRecording(false);
       setRecordingPreview('');
-      setFeedback({ tone: 'info', message: '已录制新的快捷键，点击「保存」后生效。' });
+      void commitShortcut(candidate);
+    };
+
+    const handleKeyUp = (event: KeyboardEvent): void => {
+      if (isModifierCode(event.code)) {
+        // 阻止 Windows 下单独松开 Alt 触发浏览器菜单焦点
+        event.preventDefault();
+        setRecordingPreview(formatModifierPreview(event, isMac));
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown, true);
-    return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [recording, isMac]);
+    window.addEventListener('keyup', handleKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('keyup', handleKeyUp, true);
+    };
+  }, [recording, isMac, commitShortcut]);
 
-  const isDirty = !shortcutEquals(draft, saved);
-  const canSave = loaded && isDirty && !recording && !saving;
-
-  const startRecording = (): void => {
+  const startRecording = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    event.currentTarget.blur();
     setRecording(true);
     setRecordingPreview('');
     setFeedback(null);
@@ -130,187 +172,164 @@ export function App() {
   const cancelRecording = (): void => {
     setRecording(false);
     setRecordingPreview('');
-  };
-
-  const cancelDraft = (): void => {
-    setDraft(saved);
-    setRecording(false);
-    setRecordingPreview('');
     setFeedback(null);
-  };
-
-  const handleSave = async (): Promise<void> => {
-    if (saving) return;
-    setSaving(true);
-    const ok = await saveShortcutConfig(draft);
-    setSaving(false);
-    if (ok) {
-      setSaved({ ...draft });
-      setFeedback({
-        tone: 'success',
-        message: '已保存。当前打开的网页会立即生效，刷新后仍然保留。',
-      });
-    } else {
-      setFeedback({ tone: 'error', message: '保存失败，请重试。' });
-    }
   };
 
   const handleReset = async (): Promise<void> => {
     if (saving) return;
     setRecording(false);
     setRecordingPreview('');
-    setSaving(true);
-    const ok = await saveShortcutConfig(DEFAULT_SHORTCUT);
-    setSaving(false);
-    if (ok) {
-      const config = { ...DEFAULT_SHORTCUT };
-      setSaved(config);
-      setDraft(config);
-      setFeedback({ tone: 'success', message: '已恢复默认快捷键。' });
-    } else {
-      setFeedback({ tone: 'error', message: '恢复默认失败，请重试。' });
-    }
+    await commitShortcut(
+      DEFAULT_SHORTCUT,
+      `已恢复默认快捷键（${formatShortcut(DEFAULT_SHORTCUT, isMac)}），所有网页立即生效。`,
+    );
   };
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-2xl px-6 py-10 font-sans text-neutral-200">
-      <header className="flex items-center gap-2">
-        <span className="h-2 w-2 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(59,130,246,0.8)]" />
-        <h1 className="text-lg font-semibold tracking-tight text-neutral-100">快捷键设置</h1>
+    <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col px-6 py-10 font-sans text-[#0f1419]">
+      {/* 顶部标题栏：白底主色风格 */}
+      <header className="flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <BrandLogoBadge size={32} />
+          <div>
+            <h1 className="text-[16px] font-semibold leading-tight tracking-tight text-[#0f1419]">
+              {PRODUCT_NAME}
+            </h1>
+            <p className="mt-0.5 text-[12px] text-[#536471]">快捷键设置</p>
+          </div>
+        </div>
+        <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
+          {version}
+        </span>
       </header>
-      <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-        设置进入元素选择模式的快捷键。默认是 Alt + Shift + X，修改后对所有普通网页生效。
-      </p>
 
-      <section className="mt-6 rounded-xl border border-white/[0.08] bg-[#1b1d23] p-5">
-        <h2 className="text-sm font-medium text-neutral-200">当前快捷键</h2>
+      {/* 主设置卡片 */}
+      <section className="mt-6 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
+        <div className="p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
+            <span className="text-[11.5px] text-[#536471]">
+              默认 {formatShortcut(DEFAULT_SHORTCUT, isMac)}
+            </span>
+          </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {getShortcutParts(saved, isMac).map((part, index) => (
-            <Fragment key={`${part}-${index}`}>
-              {index > 0 && <span className="text-neutral-600">+</span>}
-              <kbd className="rounded-md border border-white/10 bg-neutral-800 px-2.5 py-1 font-sans text-sm text-neutral-100 shadow-sm">
-                {part}
-              </kbd>
-            </Fragment>
-          ))}
-        </div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
+            在任意网页按下快捷键即可直接开始选择元素，选中后再于元素下方展开提示词输入框。
+          </p>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={startRecording}
-            disabled={!loaded || recording || saving}
-            className="h-9 rounded-md bg-sky-600 px-4 text-sm font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {recording ? '正在录制…' : '修改快捷键'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleReset()}
-            disabled={
-              !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
-            }
-            className="h-9 rounded-md border border-neutral-700/70 bg-neutral-800/60 px-4 text-sm text-neutral-300 transition-colors hover:bg-neutral-700/60 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            恢复默认
-          </button>
-        </div>
-
-        {recording && (
+          {/* 快捷键显示 / 原地录制框 */}
           <div
-            className="mt-4 rounded-lg border border-sky-500/40 bg-sky-950/30 p-4"
+            className={[
+              'mt-4 flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
+              recording
+                ? 'border-[#0f1419] bg-white'
+                : 'border-[#eff3f4] bg-[#f7f9f9]',
+            ].join(' ')}
             aria-live="polite"
           >
-            <p className="text-sm text-sky-200">
-              请按下新的快捷键…
-              {recordingPreview && (
-                <span className="ml-2 font-medium text-white">{recordingPreview}</span>
-              )}
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-sky-200/60">
-              按 Esc 取消。快捷键至少需要包含 Ctrl、Alt 或 Cmd 中的一个，支持字母、数字和 F1–F12。
-              请避免按 Ctrl/Cmd + W、T、N 等浏览器保留组合，它们会被浏览器直接执行。
-            </p>
+            {recording ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
+                <span className="text-[13px] font-medium text-[#0f1419]">
+                  {recordingPreview || '请直接按下新的快捷键组合…'}
+                </span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {getShortcutParts(saved, isMac).map((part, index) => (
+                  <Fragment key={`${part}-${index}`}>
+                    {index > 0 && <span className="text-xs text-[#536471]">+</span>}
+                    <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
+                      {part}
+                    </kbd>
+                  </Fragment>
+                ))}
+              </div>
+            )}
+
+            <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
+              {recording ? 'Esc 取消' : '按下即保存'}
+            </span>
+          </div>
+
+          {/* 按钮组：黑主按钮 + 白描边次按钮 */}
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
+            {recording ? (
+              <button
+                type="button"
+                onClick={cancelRecording}
+                className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
+              >
+                取消录制
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startRecording}
+                disabled={!loaded || saving}
+                className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                修改快捷键
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={cancelRecording}
-              className="mt-3 rounded-md border border-sky-500/40 px-3 py-1 text-xs text-sky-200 transition-colors hover:bg-sky-500/10"
+              onClick={() => void handleReset()}
+              disabled={
+                !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
+              }
+              className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              取消录制
+              恢复默认
             </button>
           </div>
-        )}
 
-        {!recording && isDirty && (
-          <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-950/20 p-4">
-            <p className="text-sm text-amber-200">
-              待保存：{formatShortcut(draft, isMac)}
-            </p>
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSave()}
-                disabled={!canSave}
-                className="h-8 rounded-md bg-sky-600 px-3 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                保存
-              </button>
-              <button
-                type="button"
-                onClick={cancelDraft}
-                disabled={saving}
-                className="h-8 rounded-md border border-neutral-700/70 bg-neutral-800/60 px-3 text-xs text-neutral-300 transition-colors hover:bg-neutral-700/60 hover:text-neutral-100 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                取消
-              </button>
+          {feedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={[
+                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                feedbackClasses[feedback.tone],
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                ].join(' ')}
+              />
+              <span>{feedback.message}</span>
             </div>
-          </div>
-        )}
-
-        {feedback && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={[
-              'mt-4 rounded-md border px-3 py-2 text-sm leading-relaxed',
-              feedbackClasses[feedback.tone],
-            ].join(' ')}
-          >
-            {feedback.message}
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
-      <section className="mt-6 space-y-5 text-sm leading-relaxed text-neutral-400">
-        <div>
-          <h2 className="text-sm font-medium text-neutral-200">生效方式</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>编辑器关闭时，按下快捷键会直接打开编辑器并进入选择模式。</li>
-            <li>编辑器显示时，在编辑模式和选择模式之间切换。</li>
-            <li>输入框聚焦时也可以使用；输入法组合期间不会触发。</li>
+      {/* 使用说明分组卡片 */}
+      <section className="mt-4 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white text-[12.5px] leading-relaxed text-[#536471] shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
+        <div className="p-5">
+          <h2 className="text-[13px] font-semibold text-[#0f1419]">使用方式</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            <li>按下快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
+            <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
+            <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
           </ul>
         </div>
 
-        <div>
-          <h2 className="text-sm font-medium text-neutral-200">限制</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>仅在普通网页获得焦点时生效；浏览器内部页面、扩展商店和 PDF 页面无法使用。</li>
-            <li>网页内嵌框架（iframe）获得焦点时不会触发。</li>
-            <li>
-              浏览器保留的快捷键（如 Ctrl + W、Ctrl + T）会被浏览器优先处理，无法设为插件快捷键。
-            </li>
-            <li>快捷键会覆盖网页自身的同名快捷键；请避免使用复制、粘贴、撤销等常用编辑组合。</li>
-            <li>
-              Windows 上 Alt + Shift 是输入法/键盘布局切换组合，Ctrl + Alt
-              在部分布局中等同 AltGr，如冲突请换一个组合。
-            </li>
+        <div className="border-t border-[#eff3f4] p-5">
+          <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12。</li>
+            <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
+            <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
+            <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
           </ul>
         </div>
 
-        <p className="text-xs text-neutral-600">
-          快捷键只保存在本地浏览器（chrome.storage.local），不会上传。
-        </p>
+        <footer className="border-t border-[#eff3f4] bg-[#f7f9f9] px-5 py-2.5 text-[11.5px] text-[#536471]">
+          快捷键仅保存在本地浏览器（chrome.storage.local），不会上传任何数据。
+        </footer>
       </section>
     </main>
   );
@@ -322,6 +341,7 @@ function formatModifierPreview(event: KeyboardEvent, isMac: boolean): string {
   if (event.altKey) parts.push(isMac ? 'Option' : 'Alt');
   if (event.shiftKey) parts.push('Shift');
   if (event.metaKey) parts.push(isMac ? 'Cmd' : 'Meta');
+  if (parts.length === 0) return '';
   parts.push('…');
   return parts.join(' + ');
 }

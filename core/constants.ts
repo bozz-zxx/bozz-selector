@@ -2,27 +2,27 @@ import type { EditorWindowState } from './types';
 
 export const PRODUCT_NAME = 'Visual Prompt';
 
-/** 编辑器默认尺寸（px），短圆角矩形输入框 */
-export const EDITOR_DEFAULT_WIDTH = 400;
-export const EDITOR_DEFAULT_HEIGHT = 56;
+/** 编辑器默认尺寸（px），小巧紧凑的圆角矩形输入框 */
+export const EDITOR_DEFAULT_WIDTH = 320;
+export const EDITOR_DEFAULT_HEIGHT = 64;
 /** 固定圆角（px）：矩形外观，不随高度变化 */
 export const EDITOR_CORNER_RADIUS = 12;
-/** 折叠后的窗口高度（px） */
+/** 折叠后的窗口高度（px，保留常量以兼容旧存储结构） */
 export const EDITOR_COLLAPSED_HEIGHT = 44;
-/** 编辑器最小高度（px） */
-export const EDITOR_MIN_HEIGHT = 56;
-/** 编辑器内容上下内边距总和（px），用于动态高度计算 */
-export const EDITOR_CONTENT_VERTICAL_PADDING = 16;
+/** 编辑器最小高度（px，含顶部三道横杠拖动栏与较大行高余量） */
+export const EDITOR_MIN_HEIGHT = 64;
+/** 顶部拖动栏（14px）与编辑区上下安全留白总和（px），用于动态高度计算 */
+export const EDITOR_CONTENT_VERTICAL_PADDING = 28;
 /** 悬浮状态条高度（px） */
 export const EDITOR_STATUS_STRIP_HEIGHT = 24;
 /** 距离视口底部的默认距离（px） */
 export const EDITOR_BOTTOM_OFFSET = 20;
 /** 编辑器与视口边缘的安全边距（px） */
 export const EDITOR_VIEWPORT_MARGIN = 12;
-/** 锚定到所选元素下方时的间距（px），预留悬浮状态条的高度 */
-export const EDITOR_ANCHOR_GAP_BELOW = 32;
+/** 锚定到所选元素下方时的间距（px） */
+export const EDITOR_ANCHOR_GAP_BELOW = 10;
 /** 锚定到所选元素上方时的间距（px） */
-export const EDITOR_ANCHOR_GAP_ABOVE = 12;
+export const EDITOR_ANCHOR_GAP_ABOVE = 10;
 /** 锚定定位时与视口边缘的最小距离（px） */
 export const EDITOR_ANCHOR_VIEWPORT_MARGIN = 8;
 

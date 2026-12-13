@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { browser } from 'wxt/browser';
+import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
-import { DEFAULT_SHORTCUT, formatShortcut, isMacPlatform } from '../../core/shortcut';
-import { loadShortcutConfig } from '../../core/storage';
+import {
+  DEFAULT_SHORTCUT,
+  formatShortcutCompact,
+  isMacPlatform,
+  normalizeShortcut,
+} from '../../core/shortcut';
+import { loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
 import type { AppMode } from '../../core/types';
 import {
   fetchPageMode,
@@ -13,20 +20,31 @@ import {
   type PopupFeedbackTone,
 } from './actions';
 
-const FEEDBACK_DURATION_MS = 2400;
+const FEEDBACK_DURATION_MS = 2800;
 
 const feedbackToneClasses: Record<PopupFeedbackTone, string> = {
-  success: 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300',
-  info: 'border-neutral-700/60 bg-neutral-800/75 text-neutral-300',
-  error: 'border-red-500/35 bg-red-950/40 text-red-300',
+  success: 'border-[#cfd9de] bg-[#f7f9f9] text-[#0f1419]',
+  info: 'border-[#eff3f4] bg-[#f7f9f9] text-[#536471]',
+  error: 'border-[#0f1419]/35 bg-[#f7f9f9] text-[#0f1419]',
 };
+
+function getExtensionVersion(): string {
+  try {
+    const manifest = browser.runtime?.getManifest?.();
+    if (manifest?.version) return `V ${manifest.version}`;
+  } catch {
+    // 测试环境中可能未 mock getManifest
+  }
+  return 'V 0.1.0';
+}
 
 export function App() {
   const [mode, setMode] = useState<AppMode | null>(null);
   const [feedback, setFeedback] = useState<PopupFeedback | null>(null);
   const [busy, setBusy] = useState(false);
+  const [version] = useState(() => getExtensionVersion());
   const [shortcutLabel, setShortcutLabel] = useState(() =>
-    formatShortcut(DEFAULT_SHORTCUT, isMacPlatform()),
+    formatShortcutCompact(DEFAULT_SHORTCUT, isMacPlatform()),
   );
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -45,7 +63,7 @@ export function App() {
     };
   }, []);
 
-  // 静默同步当前页面状态（不自动打开编辑器，也不展示常驻状态提示）
+  // 静默同步当前页面状态（不自动打开编辑器）
   useEffect(() => {
     let cancelled = false;
     void fetchPageMode().then((pageMode) => {
@@ -56,15 +74,36 @@ export function App() {
     };
   }, []);
 
-  // 读取当前生效的快捷键（默认 Alt + Shift + X）
+  // 读取当前生效的快捷键，并监听设置页保存后的即时变更
   useEffect(() => {
     let cancelled = false;
+    const isMac = isMacPlatform();
     void loadShortcutConfig().then((stored) => {
       if (cancelled) return;
-      setShortcutLabel(formatShortcut(stored ?? DEFAULT_SHORTCUT, isMacPlatform()));
+      setShortcutLabel(formatShortcutCompact(stored ?? DEFAULT_SHORTCUT, isMac));
     });
+
+    const onChanged = browser.storage?.onChanged;
+    if (!onChanged?.addListener) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const handleStorageChange = (
+      changes: Record<string, { newValue?: unknown }>,
+      areaName: string,
+    ): void => {
+      if (areaName !== 'local') return;
+      const change = changes[STORAGE_KEYS.shortcut];
+      if (!change) return;
+      setShortcutLabel(formatShortcutCompact(normalizeShortcut(change.newValue), isMac));
+    };
+
+    onChanged.addListener(handleStorageChange);
     return () => {
       cancelled = true;
+      onChanged.removeListener(handleStorageChange);
     };
   }, []);
 
@@ -90,90 +129,98 @@ export function App() {
   const isSelecting = mode === 'selecting';
 
   return (
-    <main className="w-[228px] select-none bg-[#16171d] p-3 font-sans text-neutral-200">
-      <header className="flex items-center gap-2 px-0.5">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(59,130,246,0.85)]" />
-        <h1 className="text-[13px] font-semibold tracking-tight text-neutral-100">
-          {PRODUCT_NAME}
-        </h1>
-      </header>
+    <main className="w-[256px] select-none bg-white font-sans text-[#0f1419]">
+      <div className="px-4 pb-4 pt-3.5">
+        {/* 顶部栏：X 风格 Z 品牌徽标 + 标题 + 轻状态胶囊 */}
+        <header className="mb-3.5 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BrandLogoBadge size={24} />
+            <span className="text-[13.5px] font-semibold tracking-tight text-[#0f1419]">
+              {PRODUCT_NAME}
+            </span>
+          </div>
+          <span
+            className={[
+              'rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-tight',
+              isSelecting
+                ? 'border-[#0f1419] bg-[#0f1419] text-white'
+                : 'border-[#eff3f4] bg-[#f7f9f9] text-[#536471]',
+            ].join(' ')}
+          >
+            {isSelecting ? '选择中' : '就绪'}
+          </span>
+        </header>
 
-      <div className="mt-3 flex flex-col gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void runAction(() => triggerPickAction(mode))}
-          className={[
-            'flex min-h-[54px] w-full flex-col items-center justify-center gap-0.5 rounded-lg px-3 py-2 text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-            isSelecting
-              ? 'bg-sky-500 shadow-[0_4px_16px_rgba(14,165,233,0.35)] ring-1 ring-sky-300/60 hover:bg-sky-400 active:bg-sky-600'
-              : 'bg-sky-600 shadow-[0_4px_14px_rgba(2,132,199,0.28)] hover:bg-sky-500 active:bg-sky-700',
-          ].join(' ')}
-        >
-          <span className="flex items-center gap-1.5 text-[13.5px] font-semibold tracking-tight">
-            <CrosshairIcon />
+        {/* 主功能区：选择元素默认白色、选择中黑色；复制提示词为黑色 */}
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => triggerPickAction(mode))}
+            className={[
+              'flex h-11 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-[13.5px] font-semibold tracking-tight transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              isSelecting
+                ? 'bg-[#0f1419] text-white hover:bg-[#272c30] active:bg-[#3e4144]'
+                : 'border border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] active:bg-[#0f1419]/[0.1]',
+            ].join(' ')}
+          >
             <span>{isSelecting ? '退出选择' : '选择元素'}</span>
-          </span>
-          <span className="text-[10.5px] font-normal text-sky-100/75">
-            {isSelecting ? `选择中 · ${shortcutLabel}` : shortcutLabel}
-          </span>
-        </button>
+            <span
+              className={[
+                'text-[12px] font-medium',
+                isSelecting ? 'text-white/75' : 'text-[#536471]',
+              ].join(' ')}
+            >
+              ({shortcutLabel})
+            </span>
+          </button>
 
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void runAction(() => triggerCopyAction())}
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-700/70 bg-neutral-800/75 px-3 text-[12.5px] font-medium text-neutral-200 transition-colors hover:bg-neutral-700/75 hover:text-white active:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <CopyIcon />
-          <span>复制</span>
-        </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void runAction(() => triggerCopyAction())}
+            className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#0f1419] px-4 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <CopyIcon />
+            <span>复制提示词</span>
+          </button>
+        </div>
 
+        {/* 临时状态/错误提示框（圆润胶囊卡片，平时不占高度） */}
+        {feedback && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={[
+              'mt-3 flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-[12px] leading-snug',
+              feedbackToneClasses[feedback.tone],
+            ].join(' ')}
+          >
+            <span
+              className={[
+                'h-1.5 w-1.5 shrink-0 rounded-full',
+                feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+              ].join(' ')}
+            />
+            <span className="min-w-0 break-words">{feedback.message}</span>
+          </div>
+        )}
+      </div>
+
+      {/* 底部独立工具栏：左设置右版本号 */}
+      <footer className="flex items-center justify-between border-t border-[#eff3f4] bg-[#f7f9f9] px-3.5 py-2 text-[12px] text-[#536471]">
         <button
           type="button"
           disabled={busy}
           onClick={() => void runAction(() => triggerOpenSettingsAction())}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-neutral-800/90 bg-neutral-900/50 px-3 text-[12px] font-medium text-neutral-400 transition-colors hover:border-neutral-700/70 hover:bg-neutral-800/60 hover:text-neutral-200 active:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className="flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 font-medium text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <SettingsIcon />
           <span>设置</span>
         </button>
-      </div>
-
-      {feedback && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={[
-            'mt-2.5 rounded-md border px-2.5 py-1.5 text-center text-[11px] leading-snug',
-            feedbackToneClasses[feedback.tone],
-          ].join(' ')}
-        >
-          {feedback.message}
-        </div>
-      )}
+        <span className="pr-1 font-mono text-[11px] text-[#536471]">{version}</span>
+      </footer>
     </main>
-  );
-}
-
-function CrosshairIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.1"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="5" />
-      <line x1="12" y1="2" x2="12" y2="6" />
-      <line x1="12" y1="18" x2="12" y2="22" />
-      <line x1="2" y1="12" x2="6" y2="12" />
-      <line x1="18" y1="12" x2="22" y2="12" />
-    </svg>
   );
 }
 

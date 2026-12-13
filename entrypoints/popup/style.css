@@ -2,6 +2,8 @@
 
 body {
   margin: 0;
-  min-width: 228px;
-  background-color: #16171d;
+  min-width: 256px;
+  background-color: #ffffff;
+  color: #0f1419;
+  -webkit-font-smoothing: antialiased;
 }

@@ -182,6 +182,11 @@ export function formatShortcut(config: ShortcutConfig, isMac = false): string {
   return getShortcutParts(config, isMac).join(' + ');
 }
 
+/** 紧凑快捷键文本（如 Alt+Shift+X），适合放进按钮标签 */
+export function formatShortcutCompact(config: ShortcutConfig, isMac = false): string {
+  return getShortcutParts(config, isMac).join('+');
+}
+
 export function shortcutEquals(a: ShortcutConfig, b: ShortcutConfig): boolean {
   return (
     a.code === b.code &&

@@ -24,21 +24,23 @@
 
 .vpb-editor-content {
   outline: none;
-  min-height: 1.65em;
+  min-height: 2.05em;
+  /* 上下与右侧留出安全内边距，避免行内元素标签右上角的关闭按钮被滚动容器裁切 */
+  padding: 6px 8px 6px 2px;
   /* 元素标签编号由 CSS counter 自动计算，删除/插入时无需重新渲染 */
   counter-reset: vpb-element;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC",
     "Microsoft YaHei", sans-serif;
   font-size: 13px;
-  line-height: 1.65;
-  color: #ececec;
-  caret-color: #60a5fa;
+  line-height: 2.05;
+  color: #0f1419;
+  caret-color: #0f1419;
   word-break: break-word;
   white-space: pre-wrap;
 }
 
 .vpb-editor-content p {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
 
 /* 标签编号：counter 按文档顺序自动递增 */
@@ -56,14 +58,14 @@
 
 .vpb-editor-content p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  color: #6f7378;
+  color: #536471;
   float: left;
   height: 0;
   pointer-events: none;
 }
 
 .vpb-editor-content ::selection {
-  background: rgba(59, 130, 246, 0.35);
+  background: rgba(15, 20, 25, 0.14);
 }
 
 /* 行内元素标签在被 ProseMirror 选中时的高亮由组件自身处理，
@@ -73,17 +75,17 @@
 }
 
 .vpb-window ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 .vpb-window ::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: #cfd9de;
   border-radius: 4px;
 }
 
 .vpb-window ::-webkit-scrollbar-thumb:hover {
-  background: #52525b;
+  background: #8b98a5;
 }
 
 .vpb-window ::-webkit-scrollbar-track {

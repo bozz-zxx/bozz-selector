@@ -3,34 +3,27 @@ import Placeholder from '@tiptap/extension-placeholder';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BrandZMark } from '../../../core/brand-logo';
 import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
-import { countElementBlocks, countTextCharacters } from '../../../core/prompt-builder';
+import { collectElementBlockIds } from '../../../core/prompt-builder';
 import { getPageKey, loadEditorContent, saveEditorContent } from '../../../core/storage';
 import type { AppMode } from '../../../core/types';
 import { debounce } from '../../../core/utils';
 import type { AppController } from '../app-controller';
 import { ElementBlock } from './extensions/ElementBlock';
 
-export interface EditorStats {
-  elements: number;
-  chars: number;
-}
-
 export interface EditorWindowProps {
   controller: AppController;
   mode: AppMode;
-  collapsed: boolean;
   onContentHeightChange: (height: number) => void;
 }
 
 export function EditorWindow({
   controller,
   mode,
-  collapsed,
   onContentHeightChange,
 }: EditorWindowProps) {
   const [pageKey] = useState(() => getPageKey(location.href));
-  const [stats, setStats] = useState<EditorStats>({ elements: 0, chars: 0 });
   const loadedRef = useRef(false);
 
   const saveDebounced = useMemo(
@@ -40,14 +33,6 @@ export function EditorWindow({
       }, SAVE_DEBOUNCE_MS),
     [pageKey],
   );
-
-  const updateStats = useCallback((instance: { getJSON: () => JSONContent }) => {
-    const json = instance.getJSON();
-    setStats({
-      elements: countElementBlocks(json),
-      chars: countTextCharacters(json),
-    });
-  }, []);
 
   const editor = useEditor({
     extensions: [
@@ -75,13 +60,31 @@ export function EditorWindow({
         class: 'vpb-editor-content',
         spellcheck: 'false',
       },
+      handleKeyDown: (view, event) => {
+        // 按 Enter 直接复制提示词并关闭输入框；Shift+Enter 保留换行，输入法组合期不拦截
+        if (
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !event.isComposing &&
+          !view.composing &&
+          event.keyCode !== 229
+        ) {
+          event.preventDefault();
+          void controller.copyPrompt({ closeOnSuccess: true });
+          return true;
+        }
+        return false;
+      },
     },
-    onCreate: ({ editor: instance }) => updateStats(instance),
     onUpdate: ({ editor: instance }) => {
+      const json = instance.getJSON();
+      controller.syncSelectedBlocks(collectElementBlockIds(json));
       if (loadedRef.current) {
-        saveDebounced(instance.getJSON());
+        saveDebounced(json);
       }
-      updateStats(instance);
     },
   });
 
@@ -98,7 +101,6 @@ export function EditorWindow({
         editor.commands.setContent(stored.doc, false);
       }
       loadedRef.current = true;
-      updateStats(editor);
     })();
 
     return () => {
@@ -106,7 +108,7 @@ export function EditorWindow({
       saveDebounced.flush();
       controller.detachEditor(editor);
     };
-  }, [editor, controller, pageKey, saveDebounced, updateStats]);
+  }, [editor, controller, pageKey, saveDebounced]);
 
   // 页面关闭/刷新前尽可能落盘
   useEffect(() => {
@@ -143,71 +145,47 @@ export function EditorWindow({
     <button
       type="button"
       onClick={() => controller.togglePicking()}
-      title="选择页面元素"
-      aria-label="选择页面元素"
+      title={mode === 'selecting' ? '退出选择模式 (Esc)' : '选择页面元素'}
+      aria-label={mode === 'selecting' ? '退出选择模式' : '选择页面元素'}
       className={[
-        'flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors',
+        'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors',
         mode === 'selecting'
-          ? 'bg-sky-500 text-white shadow-[0_0_0_3px_rgba(59,130,246,0.25)]'
-          : 'bg-white/[0.07] text-neutral-300 hover:bg-white/[0.12] hover:text-white',
+          ? 'border-[#0f1419] bg-[#0f1419] text-white shadow-[0_0_0_2px_rgba(15,20,25,0.14)] hover:bg-[#272c30]'
+          : 'border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
       ].join(' ')}
     >
-      <CrosshairIcon />
+      <BrandZMark size={14} />
     </button>
   );
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div
-        className={collapsed ? 'hidden' : 'flex h-full min-h-0 items-center gap-2 px-2.5 py-2'}
-      >
-        <div className="flex shrink-0 items-center pl-1">{selectButton}</div>
+      <div className="flex h-full min-h-0 items-center gap-1.5 px-2.5 py-1.5">
+        <div className="flex shrink-0 items-center">{selectButton}</div>
 
         <div className="vpb-editor-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-1">
           <EditorContent editor={editor} />
         </div>
 
-        <div className="flex shrink-0 items-center pr-0.5">
+        <div className="flex shrink-0 items-center">
           <button
             type="button"
             onClick={() => void handleCopy()}
-            title="复制提示词"
+            title="复制提示词（Enter 复制并关闭）"
             aria-label="复制提示词"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-sky-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.35)] transition-colors hover:bg-sky-500 active:bg-sky-700"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0f1419] text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144]"
           >
             <CopyIcon />
           </button>
         </div>
       </div>
-
-      {collapsed && (
-        <div className="flex h-full items-center gap-3 px-3">
-          {selectButton}
-          <span className="truncate text-[12.5px] text-neutral-500">
-            {stats.elements} 个元素 · {stats.chars} 字
-          </span>
-          <span className="ml-auto shrink-0 text-[10.5px] text-neutral-600">已折叠</span>
-        </div>
-      )}
     </div>
-  );
-}
-
-function CrosshairIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <circle cx="12" cy="12" r="5" />
-      <line x1="12" y1="2" x2="12" y2="6" />
-      <line x1="12" y1="18" x2="12" y2="22" />
-      <line x1="2" y1="12" x2="6" y2="12" />
-      <line x1="18" y1="12" x2="22" y2="12" />
-    </svg>
   );
 }
 
 function CopyIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="9" y="9" width="12" height="12" rx="2" />
       <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
     </svg>

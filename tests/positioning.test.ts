@@ -16,16 +16,16 @@ describe('computeAnchoredPosition', () => {
   it('优先放在元素下方，并水平居中', () => {
     const result = computeAnchoredPosition(rect(500, 100, 200, 40), geometry);
     expect(result.placement).toBe('below');
-    expect(result.top).toBe(172); // 100 + 40 + 32
+    expect(result.top).toBe(150); // 100 + 40 + 10
     expect(result.bottom).toBeUndefined();
     expect(result.left).toBe(360); // 500 + 100 - 240
   });
 
   it('下方空间不足时翻转到元素上方，并使用 bottom 定位', () => {
-    const result = computeAnchoredPosition(rect(500, 710, 200, 40), geometry);
+    const result = computeAnchoredPosition(rect(500, 725, 200, 40), geometry);
     expect(result.placement).toBe('above');
     expect(result.top).toBeUndefined();
-    expect(result.bottom).toBe(102); // 800 - (710 - 12)
+    expect(result.bottom).toBe(85); // 800 - (725 - 10)
   });
 
   it('水平位置夹紧在视口内', () => {

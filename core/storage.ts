@@ -4,8 +4,8 @@ import { isShortcutConfig } from './shortcut';
 import type { EditorWindowState, ShortcutConfig, StoredEditorContent } from './types';
 
 export const STORAGE_KEYS = {
-  // v4：输入框整体缩小（400×56），避免沿用旧版保存的尺寸
-  windowState: 'vpb:window-state:v4',
+  // v6：适配较大行高与标签安全留白（320×64），避免沿用旧版尺寸
+  windowState: 'vpb:window-state:v6',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
   contentPrefix: 'vpb:content:',
