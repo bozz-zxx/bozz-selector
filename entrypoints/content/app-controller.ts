@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { copyTextToClipboard } from '../../core/clipboard';
-import { ZERO_WIDTH_SPACE } from '../../core/constants';
+import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { buildCopyText, buildPromptText } from '../../core/prompt-builder';
 import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
 import type {
@@ -77,6 +77,13 @@ export interface AppControllerOptions {
   getPagePath?: () => string;
 }
 
+/** 段落开头是否为第一个元素标签（此时「光标在文档开头」等于「光标跑到第一个标签之前」） */
+function startsWithElementBlock(editor: Editor): boolean {
+  const firstBlock = editor.state.doc.firstChild;
+  const firstInline = firstBlock?.firstChild;
+  return firstInline?.type.name === 'elementBlock';
+}
+
 /**
  * 插件在单个标签页中的状态控制器。
  * 负责 AppMode 状态机、元素选择器生命周期、快捷键以及编辑器实例的桥接。
@@ -100,6 +107,10 @@ export class AppController {
   private readonly copyText: (text: string) => Promise<boolean>;
   private readonly getPagePath: () => string;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
+  /** 光标守护窗口截止时间（ms）：窗口内发现原生光标被重置到段落开头就主动纠正 */
+  private caretGuardUntil = 0;
+  /** 开启光标守护时的编辑器实例，用于确认守护目标没有变化 */
+  private caretGuardEditor: Editor | null = null;
 
   constructor(options: AppControllerOptions = {}) {
     this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
@@ -117,6 +128,10 @@ export class AppController {
       });
     this.keydownHandler = this.handleKeyDown;
     document.addEventListener('keydown', this.keydownHandler, true);
+    // 守护「程序化聚焦时浏览器把原生光标重置到段落开头」这一路径：
+    // 选完元素后在窗口内监听原生选区变化，一旦光标被重置就恢复到最后一个标签之后。
+    document.addEventListener('selectionchange', this.handleSelectionChange, true);
+    document.addEventListener('pointerdown', this.handlePointerDown, true);
   }
 
   get mode(): AppMode {
@@ -218,6 +233,8 @@ export class AppController {
         this.focusEditorSoon();
       } else {
         this.editorVisibleValue = false;
+        // 输入框已隐藏，光标守护失去意义
+        this.stopCaretGuard();
       }
     }
     this.refreshSelectedOverlay();
@@ -431,6 +448,11 @@ export class AppController {
       // 标签和零宽空格各占 1 个位置，把光标放到零宽空格右侧
       .setTextSelection(appendAt + 2)
       .run();
+    // 状态选区已经在末尾，但 DOM 光标只在编辑器已聚焦时才会被 ProseMirror 同步；
+    // 这里立即同步一次，并开启一小段时间的光标守护，防止随后的聚焦/布局把原生
+    // 光标重置到段落开头（第一个标签之前），导致用户直接键盘输入时文字跑到最前面。
+    this.syncDomCaret(editor);
+    this.startCaretGuard(editor);
     return true;
   }
 
@@ -442,6 +464,9 @@ export class AppController {
 
   destroy(): void {
     document.removeEventListener('keydown', this.keydownHandler, true);
+    document.removeEventListener('selectionchange', this.handleSelectionChange, true);
+    document.removeEventListener('pointerdown', this.handlePointerDown, true);
+    this.stopCaretGuard();
     this.picker.destroy();
     this.selectedOverlay.destroy();
     this.selectedElements.clear();
@@ -518,11 +543,17 @@ export class AppController {
       const editor = this.editor;
       if (!editor || editor.isDestroyed) return;
       if (editor.view.composing) return;
-      // 已经聚焦时不要重复调用 focus()，避免打断用户已开始的键盘或输入法组合
+      // 已经聚焦时不要重复触发 Tiptap 的 focus 命令，避免打断用户已开始的键盘或输入法组合
       if (!editor.view.hasFocus()) {
         // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
         editor.commands.focus(null, { scrollIntoView: false });
+        // Tiptap 的 focus 命令把真正的 view.focus() 推到 requestAnimationFrame；
+        // 而 view.focus() 是唯一会把状态选区写回原生光标的地方。这里同步执行一次，
+        // 不依赖 rAF 的执行时机（后台页面/重负载页面上 rAF 可能被节流）。
+        editor.view.focus();
       }
+      this.syncDomCaret(editor);
+      this.startCaretGuard(editor);
       this.ensureEditorFocus(editor);
     };
 
@@ -553,7 +584,112 @@ export class AppController {
       if (!current.view.hasFocus()) {
         current.view.focus();
       }
+      // 兜底再同步一次原生光标（已被聚焦时是幂等操作）
+      this.syncDomCaret(current);
     }, 60);
+  }
+
+  /** 把状态选区同步到原生 DOM 光标（只在编辑器已聚焦、未在输入法组合时执行） */
+  private syncDomCaret(editor: Editor): void {
+    if (editor.isDestroyed) return;
+    const view = editor.view;
+    // 输入法组合期间绝不改动选区，否则上屏文本会被拆到别的位置
+    if (view.composing) return;
+    // 未聚焦时 ProseMirror 不会写原生选区，交给 focusEditorSoon / ensureEditorFocus 处理
+    if (!view.hasFocus()) return;
+    // view.focus() 已聚焦时是幂等操作（preventScroll 聚焦 + domSel.sync()），
+    // 不抢页面焦点、不触发滚动，只把状态选区写回原生光标
+    view.focus();
+  }
+
+  /**
+   * 开启「原生光标守护」。
+   *
+   * 背景：选元素后输入框可能刚从隐藏变为可见，Chrome 在程序化聚焦瞬间（或随后的
+   * 布局/高度过渡中）会把 contenteditable 的原生光标重置到段落开头，也就是第一个
+   * 标签之前。ProseMirror 只在「编辑器拥有选区」时才会把状态选区写回 DOM，而且同步
+   * 过一次（domSel.synced）后就不再复核原生光标，于是一次重置就可能一直残留：用户
+   * 紧接着直接敲键盘时，输入位置变成段落开头，文字就跑到输入框最前面。
+   *
+   * 这里在选完元素后的一小段时间窗口内监听原生选区，发现光标被折叠到文档开头就立即
+   * 恢复到最后一个标签之后；用户自己点击输入框（说明是他主动定位光标）时停止守护。
+   */
+  private startCaretGuard(editor: Editor): void {
+    this.caretGuardEditor = editor;
+    this.caretGuardUntil = Date.now() + CARET_GUARD_WINDOW_MS;
+  }
+
+  private stopCaretGuard(): void {
+    this.caretGuardEditor = null;
+    this.caretGuardUntil = 0;
+  }
+
+  /** 原生选区变化时，把被浏览器重置到文档开头的光标恢复到最后一个标签之后 */
+  private handleSelectionChange = (): void => {
+    if (!this.isCaretGuardActive()) return;
+    const editor = this.caretGuardEditor;
+    if (!editor || editor.isDestroyed) return;
+    if (!this.isCaretResetToDocStart(editor)) return;
+
+    // 状态选区可能已经被 ProseMirror 反向同步到段落开头，这里统一恢复到文档末尾
+    const endPosition = TextSelection.atEnd(editor.state.doc).from;
+    const selection = editor.state.selection;
+    if (!selection.empty || selection.from !== endPosition) {
+      editor.commands.setTextSelection(endPosition);
+    }
+    editor.view.focus();
+  };
+
+  /** 用户主动点击输入框时，说明是他自己在定位光标，立即停止守护 */
+  private handlePointerDown = (event: Event): void => {
+    if (!this.isCaretGuardActive()) return;
+    const pluginHost = this.pluginHost;
+    if (!pluginHost) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (path.includes(pluginHost)) {
+      this.stopCaretGuard();
+    }
+  };
+
+  private isCaretGuardActive(): boolean {
+    if (this.caretGuardUntil === 0) return false;
+    if (Date.now() > this.caretGuardUntil) {
+      this.stopCaretGuard();
+      return false;
+    }
+    if (this.modeValue === 'hidden' || !this.editorVisibleValue) return false;
+    return true;
+  }
+
+  /**
+   * 判断原生光标是否被浏览器重置到了文档开头（段落起始、第一个标签之前）。
+   * 只认「折叠选区 + 映射回文档位置 ≤ 1」这种浏览器重置的典型形态。
+   */
+  private isCaretResetToDocStart(editor: Editor): boolean {
+    const view = editor.view;
+    if (view.composing || !view.hasFocus()) return false;
+    // 只有「段落开头就是第一个元素标签」时，光标落到文档开头才算异常；
+    // 文档开头是普通文字时，位置 1 是正常的光标位置，不能干预用户操作
+    if (!startsWithElementBlock(editor)) return false;
+
+    let selection: Selection | null = null;
+    try {
+      // view.root 就是编辑器所在的 Document / ShadowRoot，Shadow DOM 下必须用后者
+      const root = view.root as Document & { getSelection?: () => Selection | null };
+      selection = root.getSelection ? root.getSelection() : null;
+    } catch {
+      return false;
+    }
+    if (!selection || !selection.anchorNode || !selection.focusNode) return false;
+    // 只认折叠选区
+    if (selection.anchorNode !== selection.focusNode) return false;
+    if (selection.anchorOffset !== selection.focusOffset) return false;
+
+    try {
+      return view.posAtDOM(selection.anchorNode, selection.anchorOffset) <= 1;
+    } catch {
+      return false;
+    }
   }
 
   private handleKeyDown = (event: KeyboardEvent): void => {

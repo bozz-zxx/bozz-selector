@@ -52,6 +52,14 @@ export const WINDOW_SAVE_DEBOUNCE_MS = 300;
  */
 export const ZERO_WIDTH_SPACE = '​';
 
+/**
+ * 选完元素后守护原生光标的时间窗口（ms）。
+ * 输入框从隐藏变为可见并被程序化聚焦时，Chrome 可能把 contenteditable 的
+ * 原生光标重置到段落开头；窗口内监听到该重置就把光标恢复到最后一个标签之后。
+ * 用户主动点击输入框后立即停止守护，不会影响主动定位光标。
+ */
+export const CARET_GUARD_WINDOW_MS = 800;
+
 export const DEFAULT_WINDOW_STATE: EditorWindowState = {
   width: EDITOR_DEFAULT_WIDTH,
   height: EDITOR_DEFAULT_HEIGHT,

@@ -1,5 +1,5 @@
 import type { Editor, JSONContent } from '@tiptap/core';
-import { Schema } from '@tiptap/pm/model';
+import { Schema, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { describe, expect, it, vi } from 'vitest';
 import { ZERO_WIDTH_SPACE } from '../core/constants';
@@ -35,12 +35,28 @@ function createDoc(text = 'abc') {
 }
 
 /** 轻量 editor stub：只实现 insertSnapshot / focus / copy 路径用到的方法 */
-function createEditorStub(docJson?: JSONContent) {
+interface EditorStubOptions {
+  /** ProseMirror 文档，默认是只含文字 abc 的段落 */
+  doc?: ProseMirrorNode;
+  /** view.hasFocus() 的默认返回值 */
+  focused?: boolean;
+}
+
+function createEditorStub(docJson?: JSONContent, options: EditorStubOptions = {}) {
   const calls: Array<{ type: string; args: unknown[] }> = [];
   let currentJson: JSONContent = docJson ?? {
     type: 'doc',
     content: [{ type: 'paragraph', content: [{ type: 'text', text: 'abc' }] }],
   };
+  const doc = options.doc ?? createDoc();
+  // 模拟 Shadow DOM 下的原生选区：默认折叠在段落开头（posAtDOM 返回 1）
+  const caretNode = document.createTextNode(ZERO_WIDTH_SPACE);
+  const nativeSelection = {
+    anchorNode: caretNode,
+    anchorOffset: 0,
+    focusNode: caretNode,
+    focusOffset: 0,
+  } as unknown as Selection;
   const chain = {
     insertContentAt(...args: unknown[]) {
       calls.push({ type: 'insertContentAt', args });
@@ -66,12 +82,21 @@ function createEditorStub(docJson?: JSONContent) {
   };
   const view = {
     composing: false,
-    hasFocus: vi.fn(() => false),
+    hasFocus: vi.fn(() => options.focused ?? false),
     focus: vi.fn(),
+    // Shadow DOM 下 ProseMirror 通过 view.root 读取原生选区
+    root: {
+      getSelection: vi.fn(() => nativeSelection),
+    },
+    posAtDOM: vi.fn(() => 1),
     dom: document.createElement('div'),
   };
   const commands = {
     focus: vi.fn(),
+    setTextSelection: vi.fn((_position: number) => {
+      calls.push({ type: 'command:setTextSelection', args: [_position] });
+      return true;
+    }),
     clearContent: vi.fn((_emitUpdate?: boolean) => {
       currentJson = { type: 'doc', content: [{ type: 'paragraph' }] };
       return true;
@@ -79,13 +104,13 @@ function createEditorStub(docJson?: JSONContent) {
   };
   const editor = {
     isDestroyed: false,
-    state: { doc: createDoc() },
+    state: { doc, selection: TextSelection.atEnd(doc) },
     view,
     commands,
     chain: () => chain,
     getJSON: vi.fn(() => currentJson),
   } as unknown as Editor;
-  return { editor, calls, view, commands };
+  return { editor, calls, view, commands, doc };
 }
 
 function createSnapshot(): ElementSnapshot {
@@ -580,6 +605,8 @@ describe('AppController 元素插入与聚焦', () => {
       controller.open();
       vi.advanceTimersByTime(0);
       expect(commands.focus).toHaveBeenCalledWith(null, { scrollIntoView: false });
+      // 同步聚焦阶段已经把原生光标对齐过一次，这里只看 60ms 兜底的行为
+      view.focus.mockClear();
 
       // 模拟用户在 60ms 兜底触发前已经开始中文输入法组合
       view.composing = true;
@@ -796,6 +823,139 @@ describe('AppController 复制与扩展指令', () => {
       // 未选元素直接 stop-picking 时回到 hidden
       expect(controller.handleCommand('stop-picking')).toEqual({ ok: true, mode: 'hidden' });
       expect(picker.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.destroy();
+    }
+  });
+});
+
+describe('选完元素后的原生光标守护', () => {
+  /** 文档以元素标签开头：此时「光标在文档开头」就等于「光标跑到第一个标签之前」 */
+  function createTaggedDoc(): ProseMirrorNode {
+    return testSchema.node('doc', null, [
+      testSchema.node('paragraph', null, [
+        testSchema.node('elementBlock', { blockId: 'snap-1' }),
+        testSchema.text(ZERO_WIDTH_SPACE),
+      ]),
+    ]);
+  }
+
+  /** 搭好「刚选完一个元素」的控制器：输入框可见、编辑器已聚焦、光标守护已开启 */
+  function setupAfterPick() {
+    const controller = new AppController({ picker: createPickerStub() });
+    const stub = createEditorStub(undefined, { doc: createTaggedDoc(), focused: true });
+    document.body.innerHTML = '<button id="caret-target">确认</button>';
+    const button = document.getElementById('caret-target')! as HTMLElement;
+    button.getBoundingClientRect = () =>
+      ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
+    controller.attachEditor(stub.editor);
+    controller.setMode('selecting');
+    (
+      controller as unknown as {
+        handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+      }
+    ).handleElementPicked(button, { keepActive: true });
+
+    const endPosition = TextSelection.atEnd(stub.editor.state.doc).from;
+    return { controller, ...stub, endPosition };
+  }
+
+  /** 模拟浏览器把原生光标重置到段落开头后，ProseMirror 把状态选区也同步到了开头 */
+  function simulateNativeCaretReset(editor: Editor) {
+    (editor.state as unknown as { selection: TextSelection }).selection = TextSelection.create(
+      editor.state.doc,
+      1,
+    );
+    document.dispatchEvent(new Event('selectionchange'));
+  }
+
+  it('原生光标被重置到段落开头时，立即把状态选区与原生光标恢复到最后一个标签之后', () => {
+    const { controller, editor, view, commands, endPosition } = setupAfterPick();
+    try {
+      expect(controller.editorVisible).toBe(true);
+      commands.setTextSelection.mockClear();
+      view.focus.mockClear();
+
+      simulateNativeCaretReset(editor);
+
+      expect(commands.setTextSelection).toHaveBeenCalledWith(endPosition);
+      // view.focus() 负责把状态选区写回原生光标（已聚焦时是幂等操作）
+      expect(view.focus).toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('用户主动点击输入框后停止守护，不再覆盖用户自己定位的光标', () => {
+    const { controller, editor, view, commands, endPosition } = setupAfterPick();
+    const pluginHost = document.createElement('visual-prompt-builder-root');
+    document.body.appendChild(pluginHost);
+    try {
+      controller.attachPluginHost(pluginHost);
+      // 用户在输入框内按下鼠标（真实点击会先触发 pointerdown，早于浏览器落点）
+      pluginHost.dispatchEvent(new Event('pointerdown', { bubbles: true, composed: true }));
+
+      commands.setTextSelection.mockClear();
+      view.focus.mockClear();
+      simulateNativeCaretReset(editor);
+
+      expect(commands.setTextSelection).not.toHaveBeenCalledWith(endPosition);
+      expect(view.focus).not.toHaveBeenCalled();
+    } finally {
+      pluginHost.remove();
+      controller.destroy();
+    }
+  });
+
+  it('输入法组合期间不纠正光标，避免打断组合输入', () => {
+    const { controller, editor, view, commands, endPosition } = setupAfterPick();
+    try {
+      view.composing = true;
+      commands.setTextSelection.mockClear();
+      view.focus.mockClear();
+
+      simulateNativeCaretReset(editor);
+
+      expect(commands.setTextSelection).not.toHaveBeenCalledWith(endPosition);
+      expect(view.focus).not.toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('文档开头是普通文字时不干预光标（位置 1 是正常落点）', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor, view, commands } = createEditorStub(undefined, { focused: true });
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      commands.setTextSelection.mockClear();
+      view.focus.mockClear();
+
+      // 纯文字文档（createDoc 默认内容为 abc），光标回到开头属于正常操作
+      (editor.state as unknown as { selection: TextSelection }).selection = TextSelection.create(
+        editor.state.doc,
+        1,
+      );
+      document.dispatchEvent(new Event('selectionchange'));
+
+      expect(commands.setTextSelection).not.toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('insertSnapshot 在编辑器已聚焦时立即把状态选区同步到原生光标', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor, view } = createEditorStub(undefined, { focused: true });
+    try {
+      controller.attachEditor(editor);
+      view.focus.mockClear();
+
+      expect(controller.insertSnapshot(createSnapshot())).toBe(true);
+
+      expect(view.focus).toHaveBeenCalled();
     } finally {
       controller.destroy();
     }
