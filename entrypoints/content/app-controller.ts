@@ -2,11 +2,13 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { copyTextToClipboard } from '../../core/clipboard';
 import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
+import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
 import { buildCopyText, buildPromptText } from '../../core/prompt-builder';
 import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
 import type {
   AppMode,
   CommandResponse,
+  CopyMode,
   ElementSnapshot,
   ExtensionCommand,
   ShortcutConfig,
@@ -71,6 +73,8 @@ export interface AppControllerOptions {
   selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
+  /** 复制模式，缺省使用普通模式 */
+  copyMode?: CopyMode;
   /** 剪贴板写入实现，便于单元测试注入 */
   copyText?: (text: string) => Promise<boolean>;
   /** 获取当前页面路径（含 query），便于单元测试注入 */
@@ -102,6 +106,7 @@ export class AppController {
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
+  private copyMode: CopyMode = DEFAULT_COPY_MODE;
   private readonly picker: PickerLike;
   private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
@@ -114,6 +119,7 @@ export class AppController {
 
   constructor(options: AppControllerOptions = {}) {
     this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
+    this.copyMode = normalizeCopyMode(options.copyMode);
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
     this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
@@ -170,6 +176,15 @@ export class AppController {
   /** 更新快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
   setShortcut(shortcut: ShortcutConfig): void {
     this.shortcut = normalizeShortcut(shortcut);
+  }
+
+  /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
+  setCopyMode(copyMode: CopyMode): void {
+    this.copyMode = normalizeCopyMode(copyMode);
+  }
+
+  getCopyMode(): CopyMode {
+    return this.copyMode;
   }
 
   /** 供 useSyncExternalStore 使用，引用保持稳定 */
@@ -309,7 +324,7 @@ export class AppController {
       };
     }
 
-    const promptText = buildPromptText(editor.getJSON());
+    const promptText = buildPromptText(editor.getJSON(), this.copyMode);
     if (!promptText.trim()) {
       return {
         ok: false,
@@ -319,7 +334,7 @@ export class AppController {
     }
 
     // 把当前页面路径放在最前面，方便 AI 定位元素所在页面
-    const copyText = buildCopyText(promptText, this.getPagePath());
+    const copyText = buildCopyText(promptText, this.getPagePath(), this.copyMode);
     return {
       ok: true,
       promptText,
@@ -332,7 +347,7 @@ export class AppController {
   completeCopy(promptLength?: number): boolean {
     const editor = this.editor;
     if (!editor || editor.isDestroyed) return false;
-    const charCount = promptLength ?? buildPromptText(editor.getJSON()).length;
+    const charCount = promptLength ?? buildPromptText(editor.getJSON(), this.copyMode).length;
     editor.commands.clearContent(true);
     this.selectedElements.clear();
     this.refreshSelectedOverlay();

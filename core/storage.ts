@@ -1,13 +1,16 @@
 import type { JSONContent } from '@tiptap/core';
 import { browser } from 'wxt/browser';
+import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from './copy-mode';
 import { isShortcutConfig } from './shortcut';
-import type { EditorWindowState, ShortcutConfig, StoredEditorContent } from './types';
+import type { CopyMode, EditorWindowState, ShortcutConfig, StoredEditorContent } from './types';
 
 export const STORAGE_KEYS = {
   // v6：适配较大行高与标签安全留白（320×64），避免沿用旧版尺寸
   windowState: 'vpb:window-state:v6',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
+  // v1：全局复制模式（normal / compact）
+  copyMode: 'vpb:copy-mode:v1',
   contentPrefix: 'vpb:content:',
 } as const;
 
@@ -122,6 +125,28 @@ export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolea
         meta: config.meta,
       },
     });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 读取复制模式；缺失或非法时回退普通模式（兼容老用户） */
+export async function loadCopyMode(): Promise<CopyMode> {
+  try {
+    const key = STORAGE_KEYS.copyMode;
+    const result = await browser.storage.local.get(key);
+    return normalizeCopyMode(result?.[key]);
+  } catch {
+    return DEFAULT_COPY_MODE;
+  }
+}
+
+/** 保存复制模式；仅接受 normal / compact，返回是否成功 */
+export async function saveCopyMode(mode: CopyMode): Promise<boolean> {
+  try {
+    if (!isCopyMode(mode)) return false;
+    await browser.storage.local.set({ [STORAGE_KEYS.copyMode]: mode });
     return true;
   } catch {
     return false;

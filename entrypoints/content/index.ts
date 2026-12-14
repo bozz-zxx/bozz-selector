@@ -1,8 +1,9 @@
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
+import { normalizeCopyMode } from '../../core/copy-mode';
 import { DEFAULT_SHORTCUT, normalizeShortcut } from '../../core/shortcut';
-import { loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
+import { loadCopyMode, loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
 import type { CommandMessage, CommandResponse } from '../../core/types';
 import { AppController } from './app-controller';
 import { mountEditor } from './editor/mount';
@@ -14,19 +15,25 @@ export default defineContentScript({
   cssInjectionMode: 'ui',
 
   async main(ctx) {
-    // 先读取快捷键配置再创建控制器，避免页面加载初期仍使用旧默认值
+    // 先读取快捷键与复制模式配置再创建控制器，避免页面加载初期仍使用旧默认值
     const shortcut = (await loadShortcutConfig()) ?? DEFAULT_SHORTCUT;
-    const controller = new AppController({ shortcut });
+    const copyMode = await loadCopyMode();
+    const controller = new AppController({ shortcut, copyMode });
 
-    // 设置页保存后，已打开的页面通过 storage 变化立即换用新快捷键
+    // 设置页保存后，已打开的页面通过 storage 变化立即换用新快捷键 / 复制模式
     const handleStorageChange = (
       changes: Record<string, { newValue?: unknown }>,
       areaName: string,
     ): void => {
       if (areaName !== 'local') return;
-      const change = changes[STORAGE_KEYS.shortcut];
-      if (!change) return;
-      controller.setShortcut(normalizeShortcut(change.newValue));
+      const shortcutChange = changes[STORAGE_KEYS.shortcut];
+      if (shortcutChange) {
+        controller.setShortcut(normalizeShortcut(shortcutChange.newValue));
+      }
+      const copyModeChange = changes[STORAGE_KEYS.copyMode];
+      if (copyModeChange) {
+        controller.setCopyMode(normalizeCopyMode(copyModeChange.newValue));
+      }
     };
     browser.storage.onChanged.addListener(handleStorageChange);
     ctx.onInvalidated(() => {

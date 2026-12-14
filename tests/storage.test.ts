@@ -13,11 +13,14 @@ vi.mock('wxt/browser', () => ({
 }));
 
 import { browser } from 'wxt/browser';
+import { DEFAULT_COPY_MODE } from '../core/copy-mode';
 import { DEFAULT_SHORTCUT } from '../core/shortcut';
 import {
   getContentStorageKey,
   getPageKey,
+  loadCopyMode,
   loadShortcutConfig,
+  saveCopyMode,
   saveShortcutConfig,
   STORAGE_KEYS,
 } from '../core/storage';
@@ -113,5 +116,61 @@ describe('saveShortcutConfig', () => {
   it('写入异常返回 false', async () => {
     storageLocal.set.mockRejectedValue(new Error('boom'));
     await expect(saveShortcutConfig(DEFAULT_SHORTCUT)).resolves.toBe(false);
+  });
+});
+
+describe('loadCopyMode', () => {
+  it('读取已保存的简洁模式', async () => {
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.copyMode]: 'compact' });
+
+    await expect(loadCopyMode()).resolves.toBe('compact');
+    expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.copyMode);
+  });
+
+  it('读取已保存的普通模式', async () => {
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.copyMode]: 'normal' });
+    await expect(loadCopyMode()).resolves.toBe('normal');
+  });
+
+  it('缺失时回退默认普通模式以兼容老用户', async () => {
+    storageLocal.get.mockResolvedValue({});
+    await expect(loadCopyMode()).resolves.toBe(DEFAULT_COPY_MODE);
+    expect(DEFAULT_COPY_MODE).toBe('normal');
+  });
+
+  it('非法值回退普通模式', async () => {
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.copyMode]: 'compact-plus' });
+    await expect(loadCopyMode()).resolves.toBe('normal');
+  });
+
+  it('读取异常回退普通模式', async () => {
+    storageLocal.get.mockRejectedValue(new Error('boom'));
+    await expect(loadCopyMode()).resolves.toBe('normal');
+  });
+});
+
+describe('saveCopyMode', () => {
+  it('写入简洁模式并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveCopyMode('compact')).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'compact' });
+  });
+
+  it('写入普通模式并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveCopyMode('normal')).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'normal' });
+  });
+
+  it('非法模式不写入并返回 false', async () => {
+    await expect(saveCopyMode('weird' as never)).resolves.toBe(false);
+    expect(storageLocal.set).not.toHaveBeenCalled();
+  });
+
+  it('写入异常返回 false', async () => {
+    storageLocal.set.mockRejectedValue(new Error('boom'));
+    await expect(saveCopyMode('compact')).resolves.toBe(false);
   });
 });

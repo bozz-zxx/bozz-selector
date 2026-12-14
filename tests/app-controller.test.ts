@@ -961,3 +961,125 @@ describe('选完元素后的原生光标守护', () => {
     }
   });
 });
+
+describe('复制模式切换', () => {
+  function createModeSnapshot(): ElementSnapshot {
+    return {
+      ...createSnapshot(),
+      id: 'mode-snap',
+      tagName: 'div',
+      text: '卡片文本',
+      html: '<div id="card" class="card" style="color: red"><div><span>深层文本</span></div></div>',
+      cssStyles: 'div#card { display: flex; color: red; }',
+      compactHtml: '<div id="card"><div>…</div></div>',
+    };
+  }
+
+  function createModeEditorStub() {
+    const snapshot = createModeSnapshot();
+    return createEditorStub({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'elementBlock', attrs: { blockId: snapshot.id, snapshot } },
+            { type: 'text', text: `${ZERO_WIDTH_SPACE}改一下样式` },
+          ],
+        },
+      ],
+    });
+  }
+
+  it('默认使用普通模式，输出 CSS 与默认层级 HTML', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/card',
+    });
+    const { editor } = createModeEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+
+      expect(controller.getCopyMode()).toBe('normal');
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.copyText).toContain('页面路径: /card\n\n');
+      expect(prepared.copyText).toContain('CSS：div#card { display: flex; color: red; }');
+      expect(prepared.copyText).toContain('<span>深层文本</span>');
+      expect(prepared.copyText).not.toContain('style=');
+      expect(prepared.copyText).not.toContain('class=');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('构造时可指定简洁模式，prepare-copy 与 copyPrompt 均走当前模式', async () => {
+    const copyText = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      copyText,
+      getPagePath: () => '/card',
+      copyMode: 'compact',
+    });
+    const { editor } = createModeEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+
+      const response = controller.handleCommand('prepare-copy');
+      expect(response.ok).toBe(true);
+      expect(response.copyText).toBe(
+        '页面路径: /card\n【元素 1】标签：div 文本：卡片文本\nHTML：<div id="card"><div>…</div></div>\n改一下样式',
+      );
+      expect(response.copyText).not.toContain('CSS：');
+      expect(response.copyText).not.toContain('style=');
+      expect(response.copyText).not.toContain('深层文本');
+      expect(response.copyText).not.toContain('\n\n');
+
+      await controller.copyPrompt();
+      expect(copyText).toHaveBeenCalledTimes(1);
+      const copied = (copyText.mock.calls[0] as unknown as [string])[0];
+      expect(copied).toBe(response.copyText);
+      expect(copied).not.toMatch(/\n\s*\n/);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('setCopyMode 支持热切换并规范化非法值', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/card',
+    });
+    const { editor } = createModeEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+
+      controller.setCopyMode('compact');
+      expect(controller.getCopyMode()).toBe('compact');
+      const compact = controller.prepareCopy();
+      expect(compact.ok).toBe(true);
+      if (compact.ok) {
+        expect(compact.copyText).not.toContain('CSS：');
+        expect(compact.copyText.startsWith('页面路径: /card\n【元素 1】')).toBe(true);
+      }
+
+      controller.setCopyMode('normal');
+      expect(controller.getCopyMode()).toBe('normal');
+      const normal = controller.prepareCopy();
+      expect(normal.ok).toBe(true);
+      if (normal.ok) {
+        expect(normal.copyText).toContain('CSS：');
+        expect(normal.copyText.startsWith('页面路径: /card\n\n【元素 1】')).toBe(true);
+      }
+
+      controller.setCopyMode('unknown' as never);
+      expect(controller.getCopyMode()).toBe('normal');
+    } finally {
+      controller.destroy();
+    }
+  });
+});

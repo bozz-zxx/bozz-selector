@@ -1,5 +1,7 @@
 import { HTML_MAX_DEPTH, HTML_MAX_LENGTH, TEXT_MAX_LENGTH } from '../../../core/constants';
+import { extractCompactHtml } from '../../../core/html-compactor';
 import { isCssResourceElement, stripCssAttributes } from '../../../core/html-sanitizer';
+import { extractKeyStyles } from '../../../core/style-extractor';
 import type { ElementSnapshot } from '../../../core/types';
 import { createId } from '../../../core/utils';
 
@@ -114,6 +116,8 @@ export function extractElementSnapshot(element: Element): ElementSnapshot {
     elementId: element.id || '',
     text: extractElementText(element),
     html: extractElementHtml(element),
+    cssStyles: extractKeyStyles(element),
+    compactHtml: extractCompactHtml(element),
     pageUrl: getPageUrl(element),
     pageTitle: getPageTitle(element),
     timestamp: Date.now(),

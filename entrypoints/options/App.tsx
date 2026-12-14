@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
+import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
 import {
   DEFAULT_SHORTCUT,
   formatShortcut,
@@ -14,10 +15,31 @@ import {
   shortcutEquals,
   shortcutFromKeyboardEvent,
 } from '../../core/shortcut';
-import { loadShortcutConfig, saveShortcutConfig } from '../../core/storage';
-import type { ShortcutConfig } from '../../core/types';
+import { loadCopyMode, loadShortcutConfig, saveCopyMode, saveShortcutConfig } from '../../core/storage';
+import type { CopyMode, ShortcutConfig } from '../../core/types';
 
 type FeedbackTone = 'success' | 'error' | 'info';
+
+const COPY_MODE_OPTIONS: Array<{
+  value: CopyMode;
+  title: string;
+  hint?: string;
+  description: string;
+}> = [
+  {
+    value: 'normal',
+    title: '普通模式',
+    hint: '默认',
+    description:
+      '页面路径 + HTML 元素（保持默认层级截断）+ 紧凑 CSS，适合精确排查和修改样式。',
+  },
+  {
+    value: 'compact',
+    title: '简洁模式',
+    description:
+      '页面路径 + 压缩 HTML（去除 CSS、仅保留一层子元素并去掉换行），更省 Token。',
+  },
+];
 
 interface Feedback {
   tone: FeedbackTone;
@@ -49,21 +71,45 @@ export function App() {
   const [recordingPreview, setRecordingPreview] = useState('');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [saving, setSaving] = useState(false);
+  const [copyMode, setCopyMode] = useState<CopyMode>(DEFAULT_COPY_MODE);
+  const [modeSaving, setModeSaving] = useState(false);
+  const [modeFeedback, setModeFeedback] = useState<Feedback | null>(null);
 
-  // 读取已保存的快捷键；缺失或非法时回退默认值
+  // 读取已保存的快捷键与复制模式；缺失或非法时回退默认值
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const stored = await loadShortcutConfig();
+      const [storedShortcut, storedCopyMode] = await Promise.all([
+        loadShortcutConfig(),
+        loadCopyMode(),
+      ]);
       if (cancelled) return;
-      const config = stored ?? { ...DEFAULT_SHORTCUT };
+      const config = storedShortcut ?? { ...DEFAULT_SHORTCUT };
       setSaved(config);
+      setCopyMode(storedCopyMode);
       setLoaded(true);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const changeCopyMode = useCallback(async (next: CopyMode): Promise<void> => {
+    if (next === copyMode || modeSaving) return;
+    setModeSaving(true);
+    const ok = await saveCopyMode(next);
+    setModeSaving(false);
+    if (ok) {
+      setCopyMode(next);
+      const label = COPY_MODE_OPTIONS.find((option) => option.value === next)?.title ?? next;
+      setModeFeedback({
+        tone: 'success',
+        message: `已切换为${label}，所有已打开网页立即生效。`,
+      });
+    } else {
+      setModeFeedback({ tone: 'error', message: '保存失败，请重试。' });
+    }
+  }, [copyMode, modeSaving]);
 
   const commitShortcut = useCallback(
     async (candidate: ShortcutConfig, successMessage?: string): Promise<void> => {
@@ -195,7 +241,7 @@ export function App() {
             <h1 className="text-[16px] font-semibold leading-tight tracking-tight text-[#0f1419]">
               {PRODUCT_NAME}
             </h1>
-            <p className="mt-0.5 text-[12px] text-[#536471]">快捷键设置</p>
+            <p className="mt-0.5 text-[12px] text-[#536471]">设置</p>
           </div>
         </div>
         <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
@@ -203,8 +249,85 @@ export function App() {
         </span>
       </header>
 
-      {/* 主设置卡片 */}
+      {/* 复制模式设置卡片 */}
       <section className="mt-6 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
+        <div className="p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[14px] font-semibold text-[#0f1419]">复制模式</h2>
+            <span className="text-[11.5px] text-[#536471]">选择即保存</span>
+          </div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
+            选择复制提示词时的内容格式，保存后编辑器复制按钮、Enter 键复制与 Popup 复制统一生效。
+          </p>
+
+          <div
+            role="radiogroup"
+            aria-label="复制模式"
+            className="mt-4 grid gap-2.5 sm:grid-cols-2"
+          >
+            {COPY_MODE_OPTIONS.map((option) => {
+              const selected = copyMode === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={!loaded || modeSaving}
+                  onClick={() => void changeCopyMode(option.value)}
+                  className={[
+                    'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    selected
+                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
+                      : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
+                  ].join(' ')}
+                >
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[#0f1419]">
+                      {option.title}
+                      {option.hint && (
+                        <span className="ml-1.5 text-[11px] font-normal text-[#536471]">
+                          （{option.hint}）
+                        </span>
+                      )}
+                    </span>
+                    {selected && (
+                      <span className="rounded-full bg-[#0f1419] px-2 py-0.5 text-[10.5px] font-medium text-white">
+                        已选
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[12px] leading-relaxed text-[#536471]">
+                    {option.description}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {modeFeedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={[
+                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                feedbackClasses[modeFeedback.tone],
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  modeFeedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                ].join(' ')}
+              />
+              <span>{modeFeedback.message}</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 主设置卡片 */}
+      <section className="mt-4 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
         <div className="p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
@@ -328,7 +451,7 @@ export function App() {
         </div>
 
         <footer className="border-t border-[#eff3f4] bg-[#f7f9f9] px-5 py-2.5 text-[11.5px] text-[#536471]">
-          快捷键仅保存在本地浏览器（chrome.storage.local），不会上传任何数据。
+          快捷键与复制模式仅保存在本地浏览器（chrome.storage.local），不会上传任何数据。
         </footer>
       </section>
     </main>

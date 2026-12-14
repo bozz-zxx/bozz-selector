@@ -3,9 +3,12 @@ import type { JSONContent } from '@tiptap/core';
 /** 插件运行状态 */
 export type AppMode = 'hidden' | 'editing' | 'selecting';
 
+/** 复制到剪贴板时的内容模式 */
+export type CopyMode = 'normal' | 'compact';
+
 /**
  * 从网页元素中提取的快照。
- * 只包含结构与文本信息，不采集 CSS 样式、class 或选择器；
+ * 包含结构、文本、关键紧凑 CSS 与紧凑 HTML（用于简洁模式）；
  * 所有字段均为纯数据，可直接 JSON 序列化后持久化。
  */
 export interface ElementSnapshot {
@@ -19,6 +22,10 @@ export interface ElementSnapshot {
   text: string;
   /** 元素 outerHTML，已按长度和深度截断，并移除 class/style 等 CSS 属性 */
   html: string;
+  /** 所选元素的关键有效 CSS 样式（单行紧凑格式，不含换行） */
+  cssStyles?: string;
+  /** 简洁模式专用 HTML：DOM 树深度裁剪为最多一层子元素并压缩空白 */
+  compactHtml?: string;
   pageUrl: string;
   pageTitle: string;
   timestamp: number;

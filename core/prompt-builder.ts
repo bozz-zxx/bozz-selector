@@ -1,11 +1,28 @@
 import type { JSONContent } from '@tiptap/core';
 import { MAX_PROMPT_LENGTH, ZERO_WIDTH_SPACE } from './constants';
+import { compactifyHtml } from './html-compactor';
 import { sanitizeHtml } from './html-sanitizer';
-import type { ElementSnapshot } from './types';
+import { normalizeCssText } from './style-extractor';
+import type { CopyMode, ElementSnapshot } from './types';
 
 /** 移除输入法锚点等不可见字符，避免进入复制内容与字数统计 */
 function stripInvisibleCharacters(text: string): string {
   return text.split(ZERO_WIDTH_SPACE).join('');
+}
+
+/** 简洁模式下去掉空行与每行首尾无意义空白，保留单行结构的紧凑输出 */
+function compactOutputText(text: string): string {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
+interface PromptPart {
+  kind: 'element' | 'text';
+  text: string;
 }
 
 /**
@@ -13,17 +30,23 @@ function stripInvisibleCharacters(text: string): string {
  * 元素引用是行内节点，可能与文字混排在同一段落中；
  * 导出时仍按出现顺序拆分为「元素块」和用户文字。
  */
-export function buildPromptText(doc: JSONContent | null | undefined): string {
+export function buildPromptText(
+  doc: JSONContent | null | undefined,
+  mode: CopyMode = 'normal',
+): string {
   if (!doc || !Array.isArray(doc.content)) return '';
 
-  const parts: string[] = [];
+  const parts: PromptPart[] = [];
   let elementIndex = 0;
 
   const walkInline = (nodes: JSONContent[]): void => {
     let buffer = '';
     const flush = () => {
-      const text = stripInvisibleCharacters(buffer).trim();
-      if (text) parts.push(text);
+      const rawText = stripInvisibleCharacters(buffer).trim();
+      if (rawText) {
+        const text = mode === 'compact' ? compactOutputText(rawText) : rawText;
+        if (text) parts.push({ kind: 'text', text });
+      }
       buffer = '';
     };
 
@@ -33,7 +56,10 @@ export function buildPromptText(doc: JSONContent | null | undefined): string {
         const snapshot = node.attrs?.snapshot as ElementSnapshot | undefined;
         if (snapshot && typeof snapshot === 'object') {
           elementIndex += 1;
-          parts.push(formatElementSnapshot(snapshot, elementIndex));
+          parts.push({
+            kind: 'element',
+            text: formatElementSnapshot(snapshot, elementIndex, mode),
+          });
         }
         continue;
       }
@@ -58,7 +84,39 @@ export function buildPromptText(doc: JSONContent | null | undefined): string {
     }
   }
 
-  let result = parts.join('\n\n').trim();
+  if (mode === 'compact') {
+    // 按完整 part 累计并在预算中预留截断提示，绝不拆开元素块的标题行与 HTML 行
+    const truncationSuffix = '\n…（提示词过长，已截断）';
+    const budget = MAX_PROMPT_LENGTH - truncationSuffix.length;
+    const accepted: string[] = [];
+    let used = 0;
+    let truncated = false;
+
+    for (const part of parts) {
+      if (!part.text) continue;
+      const separatorLength = accepted.length > 0 ? 1 : 0;
+      if (used + separatorLength + part.text.length <= budget) {
+        accepted.push(part.text);
+        used += separatorLength + part.text.length;
+        continue;
+      }
+      truncated = true;
+      if (part.kind === 'text') {
+        // 单个超长用户文本块放不下时跳过它，保留后续元素块不被破坏
+        continue;
+      }
+      // 元素块整体放不下时停止，保证不产生孤立标题行
+      break;
+    }
+
+    let result = accepted.join('\n');
+    if (truncated) {
+      result = result ? `${result}${truncationSuffix}` : truncationSuffix.trimStart();
+    }
+    return result;
+  }
+
+  let result = parts.map((part) => part.text).join('\n\n').trim();
   if (result.length > MAX_PROMPT_LENGTH) {
     result = `${result.slice(0, MAX_PROMPT_LENGTH)}\n\n…（提示词过长，已截断）`;
   }
@@ -68,8 +126,16 @@ export function buildPromptText(doc: JSONContent | null | undefined): string {
 /**
  * 在提示词最前面加上当前页面路径，
  * 让接收提示词的 AI 知道元素位于哪个页面。
+ * 普通模式保持空行分隔；简洁模式压缩为单行分隔且去除空行。
  */
-export function buildCopyText(promptText: string, pagePath: string): string {
+export function buildCopyText(
+  promptText: string,
+  pagePath: string,
+  mode: CopyMode = 'normal',
+): string {
+  if (mode === 'compact') {
+    return compactOutputText(`页面路径: ${pagePath}\n${promptText}`);
+  }
   return `页面路径: ${pagePath}\n\n${promptText}`;
 }
 
@@ -81,16 +147,48 @@ export function extractNodeText(node: JSONContent): string {
   return node.content.map((child) => extractNodeText(child)).join('');
 }
 
-/** 单个元素引用的导出格式：只输出标签、文本与清洗后的 HTML */
-export function formatElementSnapshot(snapshot: ElementSnapshot, index: number): string {
-  return [
+/** 普通模式导出：标签、文本、默认截断 HTML 与单行紧凑 CSS */
+export function formatElementSnapshot(snapshot: ElementSnapshot, index: number): string;
+/** 简洁模式导出：保留下标/文本与一层裁剪后的紧凑 HTML，不含 CSS */
+export function formatElementSnapshot(
+  snapshot: ElementSnapshot,
+  index: number,
+  mode: CopyMode,
+): string;
+export function formatElementSnapshot(
+  snapshot: ElementSnapshot,
+  index: number,
+  mode: CopyMode = 'normal',
+): string {
+  const tag = snapshot.tagName || '未知';
+  if (mode === 'compact') {
+    const text = snapshot.text ? snapshot.text.replace(/\s+/g, ' ').trim() : '';
+    // 提取阶段已生成紧凑 HTML 时直接复用，避免二次解析破坏 <body> 等特殊根节点；
+    // 仅历史快照缺失 compactHtml 时回退到基于 snapshot.html 的 DOM 树紧凑化
+    const storedCompact = snapshot.compactHtml?.trim();
+    const html = storedCompact
+      ? storedCompact.replace(/\s*[\r\n]+\s*/g, ' ').replace(/ {2,}/g, ' ').trim()
+      : compactifyHtml(snapshot.html);
+    return [
+      `【元素 ${index}】标签：${tag} 文本：${text || '（无文本）'}`,
+      `HTML：${html || '（无内容）'}`,
+    ].join('\n');
+  }
+
+  const lines = [
     `【元素 ${index}】`,
-    `标签：${snapshot.tagName || '未知'}`,
+    `标签：${tag}`,
     `文本：${snapshot.text ? snapshot.text : '（无文本）'}`,
     '',
     'HTML：',
     sanitizeHtml(snapshot.html) || '（无内容）',
-  ].join('\n');
+  ];
+  const css = normalizeCssText(snapshot.cssStyles);
+  if (css) {
+    // CSS 与标签放在同一行，确保整个样式块紧凑且不含换行符
+    lines.push('', `CSS：${css}`);
+  }
+  return lines.join('\n');
 }
 
 function walkJson(node: JSONContent, visit: (node: JSONContent) => void): void {
