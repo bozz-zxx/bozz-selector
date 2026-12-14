@@ -511,14 +511,18 @@ export class AppController {
     }
   }
 
-  /** 让输入框获得焦点（延后到当前点击事件处理完成） */
+  /** 让输入框获得焦点（延后到当前点击事件与显示渲染完成） */
   private focusEditorSoon(): void {
     const focusNow = () => {
       if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
       const editor = this.editor;
       if (!editor || editor.isDestroyed) return;
-      // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
-      editor.commands.focus(null, { scrollIntoView: false });
+      if (editor.view.composing) return;
+      // 已经聚焦时不要重复调用 focus()，避免打断用户已开始的键盘或输入法组合
+      if (!editor.view.hasFocus()) {
+        // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
+        editor.commands.focus(null, { scrollIntoView: false });
+      }
       this.ensureEditorFocus(editor);
     };
 
@@ -544,6 +548,8 @@ export class AppController {
       if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
       const current = this.editor;
       if (!current || current.isDestroyed || current !== editor) return;
+      // 输入法组合期间绝不调用 view.focus()，防止重置 DOM 选区导致上屏文本覆盖元素标签
+      if (current.view.composing) return;
       if (!current.view.hasFocus()) {
         current.view.focus();
       }

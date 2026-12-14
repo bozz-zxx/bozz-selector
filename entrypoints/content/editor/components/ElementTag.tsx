@@ -9,15 +9,19 @@ import type { ElementSnapshot } from '../../../../core/types';
 export function ElementTag({ node, deleteNode, selected }: NodeViewProps) {
   const snapshot = node.attrs.snapshot as ElementSnapshot | null;
   const tagName = snapshot?.tagName ?? 'element';
+  const blockId = (node.attrs.blockId as string | null) ?? snapshot?.id ?? '';
 
   return (
     <NodeViewWrapper
       as="span"
+      contentEditable={false}
       className={[
         'vpb-element-tag group relative mx-1 my-0.5 inline-flex select-none items-center rounded-md border border-[#cfd9de] bg-[#f7f9f9] px-1.5 py-[3px] align-middle font-mono text-[11px] leading-none text-[#0f1419]',
         selected ? 'ring-1 ring-[#0f1419]/60' : '',
       ].join(' ')}
       title={snapshot ? snapshot.text || '（无文本）' : undefined}
+      data-element-block=""
+      data-block-id={blockId}
       data-element-tag={tagName}
     >
       <span className="whitespace-nowrap">{tagName}</span>

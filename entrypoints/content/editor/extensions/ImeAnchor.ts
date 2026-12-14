@@ -1,0 +1,177 @@
+import { Extension } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
+import { ZERO_WIDTH_SPACE } from '../../../../core/constants';
+
+export const IME_ANCHOR_PLUGIN_KEY = new PluginKey('imeAnchor');
+
+/** compositionend 之后仍可能延迟触发 DOMObserver flush 的保护窗口（ms） */
+const POST_COMPOSITION_GUARD_MS = 120;
+
+interface ElementBlockRecord {
+  pos: number;
+  node: ProseMirrorNode;
+  key: string;
+}
+
+function collectElementBlocks(doc: ProseMirrorNode): ElementBlockRecord[] {
+  const records: ElementBlockRecord[] = [];
+  let fallbackIndex = 0;
+  doc.descendants((node, pos) => {
+    if (node.type.name !== 'elementBlock') return true;
+    const blockId =
+      typeof node.attrs?.blockId === 'string' && node.attrs.blockId
+        ? node.attrs.blockId
+        : `__anon_${fallbackIndex++}`;
+    records.push({ pos, node, key: blockId });
+    return false;
+  });
+  return records;
+}
+
+/**
+ * 输入法锚点不变量 + 组合期元素防覆盖卫士。
+ *
+ * 两层协同防护彻底解决中文输入法（微软拼音/搜狗等）在 Shadow DOM + ProseMirror 中
+ * 偶发覆盖已选 elementBlock 的问题：
+ *
+ * 1. 组合期防覆盖卫士：
+ *    当变更前选区为折叠选区（用户只是在输入中文，并未框选标签），且事务处于 IME 组合期
+ *    （含 compositionend 后的短时 DOM flush 窗口）时，若文档中原有的 elementBlock 被意外删减，
+ *    自动在同一事务链中无损恢复被吞掉的 elementBlock，并保留新上屏的中文在其后。
+ *    不影响用户点击叉号删除、普通退格删除、全选覆盖或清空文档。
+ *
+ * 2. 锚点不变量：
+ *    每次文档变更后检查所有 elementBlock，确保每个标签后面都紧跟一个文本节点
+ *    （缺失时补入不可见零宽空格 ZERO_WIDTH_SPACE），防止退格删掉锚点、撤销/重做或
+ *    恢复旧存储内容后组合范围失去文本节点依附。
+ */
+export function createImeAnchorPlugin(): Plugin {
+  let composingActive = false;
+  let lastCompositionEndAt = 0;
+
+  return new Plugin({
+    key: IME_ANCHOR_PLUGIN_KEY,
+
+    props: {
+      handleDOMEvents: {
+        compositionstart: (view: EditorView) => {
+          composingActive = true;
+          // 若异常情况下选区正好是 elementBlock 的 NodeSelection，立即将光标移到标签后的文本锚点右侧
+          const { selection, doc } = view.state;
+          if (
+            selection instanceof NodeSelection &&
+            selection.node.type.name === 'elementBlock'
+          ) {
+            const afterPos = selection.to;
+            const afterNode = doc.resolve(afterPos).nodeAfter;
+            const tr = view.state.tr;
+            if (!afterNode || !afterNode.isText) {
+              tr.insertText(ZERO_WIDTH_SPACE, afterPos);
+              tr.setSelection(TextSelection.create(tr.doc, afterPos + 1));
+            } else {
+              tr.setSelection(TextSelection.create(tr.doc, Math.min(afterPos + 1, tr.doc.content.size)));
+            }
+            view.dispatch(tr);
+          }
+          return false;
+        },
+        compositionend: () => {
+          composingActive = false;
+          lastCompositionEndAt = Date.now();
+          return false;
+        },
+      },
+    },
+
+    appendTransaction: (transactions, oldState, newState) => {
+      if (!transactions.some((tr) => tr.docChanged)) return null;
+
+      const isCompositionTx =
+        composingActive ||
+        Date.now() - lastCompositionEndAt <= POST_COMPOSITION_GUARD_MS ||
+        transactions.some(
+          (tr) =>
+            tr.getMeta('composition') !== undefined ||
+            tr.getMeta('uiEvent') === 'input' && composingActive,
+        );
+
+      let tr = newState.tr;
+      let modified = false;
+
+      // 防护 1：折叠选区下的 IME 组合事务意外删减了 elementBlock 时，立即无损恢复
+      if (isCompositionTx && oldState.selection.empty) {
+        const oldBlocks = collectElementBlocks(oldState.doc);
+        if (oldBlocks.length > 0) {
+          const newKeys = new Set(collectElementBlocks(newState.doc).map((b) => b.key));
+          const missingBlocks = oldBlocks.filter((b) => !newKeys.has(b.key));
+
+          if (missingBlocks.length > 0) {
+            // 从后往前恢复，避免前面插入改变后续位置的偏移
+            for (const missing of [...missingBlocks].reverse()) {
+              let mappedPos = missing.pos;
+              for (const prevTr of transactions) {
+                mappedPos = prevTr.mapping.map(mappedPos, -1);
+              }
+              const clampedPos = Math.max(1, Math.min(mappedPos, tr.doc.content.size - 1));
+              const resolved = tr.doc.resolve(clampedPos);
+              // 确保插入点位于可容纳行内节点的父块内（如 paragraph）
+              const insertPos = resolved.parent.inlineContent
+                ? clampedPos
+                : TextSelection.near(resolved).from;
+
+              tr = tr.insert(insertPos, missing.node);
+              modified = true;
+            }
+
+            // 恢复被吞的标签后，将光标保持在原新选区（映射后）位置，使新上屏文字保留在标签后
+            const mappedSelectionPos = tr.mapping.map(newState.selection.to, 1);
+            const safeSelection = TextSelection.near(
+              tr.doc.resolve(Math.max(1, Math.min(mappedSelectionPos, tr.doc.content.size - 1))),
+              1,
+            );
+            tr = tr.setSelection(safeSelection);
+          }
+        }
+      }
+
+      // 防护 2：锚点不变量——保证每个 elementBlock 后面都有文本节点
+      const docToCheck = tr.doc;
+      const missingAnchorPositions: number[] = [];
+      docToCheck.descendants((node, pos) => {
+        if (node.type.name !== 'elementBlock') return true;
+        const afterPos = pos + node.nodeSize;
+        const after = docToCheck.resolve(afterPos).nodeAfter;
+        if (after && after.isText) return false;
+        missingAnchorPositions.push(afterPos);
+        return false;
+      });
+
+      if (missingAnchorPositions.length > 0) {
+        const prevSelection = tr.selection;
+        for (const pos of [...missingAnchorPositions].reverse()) {
+          tr = tr.insertText(ZERO_WIDTH_SPACE, pos);
+          modified = true;
+        }
+        // 如果折叠光标原本刚好停在某个刚补齐锚点的标签右侧，顺手把光标移到 ZWSP 右侧
+        if (prevSelection.empty && missingAnchorPositions.includes(prevSelection.from)) {
+          const nextCursor = tr.mapping.map(prevSelection.from, 1);
+          tr = tr.setSelection(
+            TextSelection.create(tr.doc, Math.min(nextCursor, tr.doc.content.size - 1)),
+          );
+        }
+      }
+
+      return modified ? tr : null;
+    },
+  });
+}
+
+export const ImeAnchor = Extension.create({
+  name: 'imeAnchor',
+
+  addProseMirrorPlugins() {
+    return [createImeAnchorPlugin()];
+  },
+});

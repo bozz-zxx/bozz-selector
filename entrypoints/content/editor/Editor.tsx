@@ -11,6 +11,7 @@ import type { AppMode } from '../../../core/types';
 import { debounce } from '../../../core/utils';
 import type { AppController } from '../app-controller';
 import { ElementBlock } from './extensions/ElementBlock';
+import { ImeAnchor } from './extensions/ImeAnchor';
 
 export interface EditorWindowProps {
   controller: AppController;
@@ -53,6 +54,7 @@ export function EditorWindow({
         placeholder: '输入修改要求…',
       }),
       ElementBlock,
+      ImeAnchor,
     ],
     content: { type: 'doc', content: [{ type: 'paragraph' }] },
     editorProps: {

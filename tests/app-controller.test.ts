@@ -571,15 +571,20 @@ describe('AppController 元素插入与聚焦', () => {
     }
   });
 
-  it('打开编辑器时自动聚焦', () => {
+  it('打开编辑器时自动聚焦，但输入法组合期间 60ms 兜底不调用 view.focus()', () => {
     vi.useFakeTimers();
     const controller = new AppController({ picker: createPickerStub() });
-    const { editor, commands } = createEditorStub();
+    const { editor, view, commands } = createEditorStub();
     try {
       controller.attachEditor(editor);
       controller.open();
       vi.advanceTimersByTime(0);
       expect(commands.focus).toHaveBeenCalledWith(null, { scrollIntoView: false });
+
+      // 模拟用户在 60ms 兜底触发前已经开始中文输入法组合
+      view.composing = true;
+      vi.advanceTimersByTime(60);
+      expect(view.focus).not.toHaveBeenCalled();
     } finally {
       controller.destroy();
       vi.useRealTimers();
