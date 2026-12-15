@@ -1,4 +1,6 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -181,4 +183,52 @@ describe('设置页快捷键配置', () => {
       root.unmount();
     });
   });
+  it('不再渲染快捷键生效说明区块', async () => {
+    const { container, root } = await renderApp();
+    const panel = container.querySelector<HTMLElement>('#panel-shortcuts');
+
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).not.toContain('快捷键生效说明');
+    expect(panel?.querySelector('aside')).toBeNull();
+    expect(panel?.textContent).toContain('操作方式');
+    expect(panel?.textContent).toContain('限制与建议');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('四个快捷键设置项位于 2 列网格容器中，窄屏回落单列', async () => {
+    const { container, root } = await renderApp();
+    const grid = container.querySelector<HTMLElement>('#panel-shortcuts [data-shortcut-grid]');
+
+    expect(grid).not.toBeNull();
+    expect(grid?.classList.contains('vpb-shortcut-grid')).toBe(true);
+    const cards = Array.from(grid?.children ?? []) as HTMLElement[];
+    expect(cards).toHaveLength(4);
+    expect(cards.map((card) => card.dataset.shortcutAction)).toEqual([
+      'pick',
+      'area',
+      'clear',
+      'screenshot',
+    ]);
+    for (const card of cards) {
+      expect(card.querySelector('h3')).not.toBeNull();
+      expect(card.querySelector('kbd')).not.toBeNull();
+      const buttons = Array.from(card.querySelectorAll<HTMLButtonElement>('button'));
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0]?.textContent).toBe('修改快捷键');
+      expect(buttons[1]?.textContent).toBe('恢复默认');
+    }
+
+    const css = readFileSync(resolve(process.cwd(), 'entrypoints/options/style.css'), 'utf-8');
+    expect(css).toContain('.vpb-shortcut-grid');
+    expect(css).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
+    expect(css).toContain('@media (max-width: 720px)');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });
+

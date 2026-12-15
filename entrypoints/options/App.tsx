@@ -594,7 +594,7 @@ export function App() {
           aria-labelledby="tab-shortcuts"
           className="flex flex-col gap-4"
         >
-      {/* 区块一：快捷键（桌面端左右两栏） */}
+      {/* 区块一：快捷键（2 列网格，窄屏回落单列） */}
       <section
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
       >
@@ -614,157 +614,115 @@ export function App() {
             可分别为「选择页面元素」「范围选择（拖拽框选）」「清空输入框」「保存上一个选中元素截图」录制快捷键，保存后在任意网页立即生效。
           </p>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <div className="min-w-0 space-y-3">
-              {SHORTCUT_ITEMS.map((item) => {
-                const config = saved[item.id];
-                const isRecording = recording === item.id;
-                const isDefault = shortcutEquals(config, item.defaultValue);
-                return (
+          <div className="vpb-shortcut-grid mt-4" data-shortcut-grid="">
+            {SHORTCUT_ITEMS.map((item) => {
+              const config = saved[item.id];
+              const isRecording = recording === item.id;
+              const isDefault = shortcutEquals(config, item.defaultValue);
+              return (
+                <div
+                  key={item.id}
+                  data-shortcut-action={item.id}
+                  className="flex h-full min-w-0 flex-col rounded-xl border border-[#eff3f4] bg-white p-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="min-w-0 text-[13px] font-semibold text-[#0f1419]">{item.title}</h3>
+                    <span className="shrink-0 text-[11px] text-[#536471]">
+                      默认 {formatShortcut(item.defaultValue, isMac)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11.5px] leading-relaxed text-[#536471]">
+                    {item.description}
+                  </p>
+
+                  {/* 快捷键显示 / 原地录制框 */}
                   <div
-                    key={item.id}
-                    data-shortcut-action={item.id}
-                    className="rounded-xl border border-[#eff3f4] bg-white p-4"
+                    className={[
+                      'mt-3 flex min-h-[50px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition-colors',
+                      isRecording
+                        ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
+                        : 'border-[#eff3f4] bg-[#f7f9f9]',
+                    ].join(' ')}
+                    aria-live="polite"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <h3 className="text-[13px] font-semibold text-[#0f1419]">{item.title}</h3>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-[#536471]">
-                          {item.description}
-                        </p>
+                    {isRecording ? (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#0f1419]" />
+                        <span className="text-[13px] font-medium text-[#0f1419]">
+                          {recordingPreview || '请直接按下新的快捷键组合…'}
+                        </span>
                       </div>
-                      <span className="shrink-0 text-[11px] text-[#536471]">
-                        默认 {formatShortcut(item.defaultValue, isMac)}
-                      </span>
-                    </div>
+                    ) : (
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        {getShortcutParts(config, isMac).map((part, index) => (
+                          <Fragment key={`${item.id}-${part}-${index}`}>
+                            {index > 0 && <span className="text-xs text-[#536471]">+</span>}
+                            <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2 py-1 font-mono text-[12.5px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
+                              {part}
+                            </kbd>
+                          </Fragment>
+                        ))}
+                      </div>
+                    )}
 
-                    {/* 快捷键显示 / 原地录制框 */}
-                    <div
-                      className={[
-                        'mt-3 flex min-h-[50px] items-center justify-between rounded-xl border px-4 py-2.5 transition-colors',
-                        isRecording
-                          ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
-                          : 'border-[#eff3f4] bg-[#f7f9f9]',
-                      ].join(' ')}
-                      aria-live="polite"
-                    >
-                      {isRecording ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
-                          <span className="text-[13px] font-medium text-[#0f1419]">
-                            {recordingPreview || '请直接按下新的快捷键组合…'}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {getShortcutParts(config, isMac).map((part, index) => (
-                            <Fragment key={`${item.id}-${part}-${index}`}>
-                              {index > 0 && <span className="text-xs text-[#536471]">+</span>}
-                              <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
-                                {part}
-                              </kbd>
-                            </Fragment>
-                          ))}
-                        </div>
-                      )}
+                    <span className="shrink-0 text-[11px] text-[#536471]">
+                      {isRecording ? 'Esc 取消' : '按下即保存'}
+                    </span>
+                  </div>
 
-                      <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
-                        {isRecording ? 'Esc 取消' : '按下即保存'}
-                      </span>
-                    </div>
-
-                    {/* 按钮组：黑主按钮 + 白描边次按钮 */}
-                    <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                      {isRecording ? (
-                        <button
-                          type="button"
-                          onClick={cancelRecording}
-                          className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
-                        >
-                          取消录制
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(event) => startRecording(event, item.id)}
-                          disabled={!loaded || saving}
-                          className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          修改快捷键
-                        </button>
-                      )}
-
+                  {/* 按钮组：黑主按钮 + 白描边次按钮 */}
+                  <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-3">
+                    {isRecording ? (
                       <button
                         type="button"
-                        onClick={() => void handleReset(item.id)}
-                        disabled={!loaded || recording !== null || saving || isDefault}
-                        className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                        onClick={cancelRecording}
+                        className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
                       >
-                        恢复默认
+                        取消录制
                       </button>
-                    </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(event) => startRecording(event, item.id)}
+                        disabled={!loaded || saving}
+                        className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        修改快捷键
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleReset(item.id)}
+                      disabled={!loaded || recording !== null || saving || isDefault}
+                      className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      恢复默认
+                    </button>
                   </div>
-                );
-              })}
-
-              {feedback && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className={[
-                    'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
-                    feedbackClasses[feedback.tone],
-                  ].join(' ')}
-                >
-                  <span
-                    className={[
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
-                    ].join(' ')}
-                  />
-                  <span>{feedback.message}</span>
                 </div>
-              )}
-            </div>
-
-            <aside className="min-w-0 rounded-xl border border-[#eff3f4] bg-[#f7f9f9] p-4">
-              <h3 className="text-[12.5px] font-semibold text-[#0f1419]">快捷键生效说明</h3>
-              <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-[#536471]">
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>按下合法组合后立即自动保存，无需额外确认，所有已打开网页即时生效。</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键，四个功能不能使用相同组合。</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>清空快捷键只在输入框打开时生效；截图快捷键对最近一次选中的页面元素生效。</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>
-                    配置仅保存在本地{' '}
-                    <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] text-[#0f1419]">
-                      chrome.storage.local
-                    </code>
-                    ，不会上传任何数据。
-                  </span>
-                </li>
-              </ul>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {['Ctrl', 'Alt / Option', 'Cmd / Meta', 'A–Z', '0–9', 'F1–F12'].map((key) => (
-                  <span
-                    key={key}
-                    className="rounded-md border border-[#eff3f4] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#536471]"
-                  >
-                    {key}
-                  </span>
-                ))}
-              </div>
-            </aside>
+              );
+            })}
           </div>
+
+          {feedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={[
+                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                feedbackClasses[feedback.tone],
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                ].join(' ')}
+              />
+              <span>{feedback.message}</span>
+            </div>
+          )}
         </div>
       </section>
 
