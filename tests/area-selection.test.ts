@@ -4,6 +4,7 @@ import {
   computeAutoScrollSpeed,
   dedupeInDocumentOrder,
   filterTopLevelElements,
+  hasMeaningfulOverlap,
   normalizeSelectionRect,
   rectContains,
   rectsIntersect,
@@ -73,6 +74,20 @@ describe('矩形基础判定', () => {
   it('rectContains 容忍亚像素误差，超出边界不包含', () => {
     expect(rectContains(rect(0, 0, 100, 100), rect(0.4, 0.2, 99.8, 99.6))).toBe(true);
     expect(rectContains(rect(0, 0, 100, 100), rect(-1, 0, 100, 100))).toBe(false);
+  });
+
+  it('hasMeaningfulOverlap 对零尺寸、擦边与有意义覆盖给出稳定判定', () => {
+    const selection = rect(40, 40, 60, 160);
+    expect(
+      hasMeaningfulOverlap(selection, { left: 40, top: 40, right: 40, bottom: 40 }),
+    ).toBe(false);
+    expect(hasMeaningfulOverlap(selection, rect(60, 50, 100, 100))).toBe(false);
+    // 交集面积达到元素面积 50% 以上
+    expect(hasMeaningfulOverlap(selection, rect(30, 60, 70, 140))).toBe(true);
+    // 横向只覆盖选区一部分，但纵向完全覆盖全宽块级元素
+    expect(hasMeaningfulOverlap(selection, rect(0, 50, 300, 150))).toBe(true);
+    // 仅擦边 2px 的邻近元素不算命中
+    expect(hasMeaningfulOverlap(selection, rect(0, 158, 300, 200))).toBe(false);
   });
 });
 
@@ -182,6 +197,144 @@ describe('框选命中与层级过滤', () => {
     // 选区横跨两个按钮，但两个按钮都不完全在选区内
     expect(select(rect(60, 20, 180, 40), 'top-level')).toEqual(['left', 'right']);
     expect(select(rect(60, 20, 180, 40), 'all')).toEqual(['left', 'right']);
+  });
+
+  describe('父容器内精确框选子元素（Issue #26）', () => {
+    it('场景 A：父容器内框选 width:100% 块级子元素且 contained 为空时返回子元素而不是父容器', () => {
+      document.body.innerHTML = `
+        <div id="outer">
+          <div id="card">
+            <h2 id="heading">块级标题</h2>
+            <p id="paragraph">块级段落</p>
+            <button id="button">按钮</button>
+          </div>
+        </div>
+      `;
+      setRect(document.getElementById('outer')!, 50, 50, 600, 450);
+      setRect(document.getElementById('card')!, 100, 100, 400, 300);
+      // h2、p 横向铺满内容宽度；按钮在更下方未被选区触及
+      setRect(document.getElementById('heading')!, 120, 120, 360, 30);
+      setRect(document.getElementById('paragraph')!, 120, 160, 360, 40);
+      setRect(document.getElementById('button')!, 120, 220, 80, 32);
+
+      // 在 card 内部拖拽窄选区，横向只覆盖左侧文字区域，未完整包住 card/h2/p
+      const selection = rect(130, 115, 250, 195);
+      expect(select(selection, 'top-level')).toEqual(['heading', 'paragraph']);
+      expect(select(selection, 'all')).toEqual(['heading', 'paragraph']);
+    });
+
+    it('场景 B：完整包含 inline 小元素并横向跨越全宽块级元素，既不选父容器也不误选擦边元素', () => {
+      document.body.innerHTML = `
+        <div id="card">
+          <span id="badge">徽章</span>
+          <p id="paragraph">全宽段落</p>
+          <p id="next">下一段</p>
+        </div>
+      `;
+      setRect(document.getElementById('card')!, 100, 100, 400, 300);
+      setRect(document.getElementById('badge')!, 130, 130, 60, 24);
+      setRect(document.getElementById('paragraph')!, 120, 170, 360, 40);
+      setRect(document.getElementById('next')!, 120, 250, 360, 40);
+
+      // 选区完整包含 badge，纵向覆盖 paragraph 高度，底部仅擦边 next 2px
+      const selection = rect(130, 125, 250, 252);
+      expect(select(selection, 'top-level')).toEqual(['badge', 'paragraph']);
+      expect(select(selection, 'all')).toEqual(['badge', 'paragraph']);
+    });
+
+    it('场景 C：多层嵌套祖先容器内部部分相交子元素时排除全部祖先', () => {
+      document.body.innerHTML = `
+        <div id="section">
+          <div id="card">
+            <div id="row">
+              <span id="span1">一</span>
+              <span id="span2">二</span>
+            </div>
+          </div>
+        </div>
+      `;
+      setRect(document.getElementById('section')!, 50, 50, 700, 500);
+      setRect(document.getElementById('card')!, 100, 100, 500, 400);
+      setRect(document.getElementById('row')!, 120, 120, 400, 100);
+      setRect(document.getElementById('span1')!, 130, 140, 80, 30);
+      setRect(document.getElementById('span2')!, 230, 140, 80, 30);
+
+      // 选区在 row 内部，分别与两个 span 部分相交
+      const selection = rect(170, 145, 270, 165);
+      expect(select(selection, 'top-level')).toEqual(['span1', 'span2']);
+      expect(select(selection, 'all')).toEqual(['span1', 'span2']);
+    });
+
+    it('场景 D：完整包住子容器 row 但未包住外层 card 时按 scope 返回', () => {
+      document.body.innerHTML = `
+        <div id="section">
+          <div id="card">
+            <div id="row">
+              <span id="span1">一</span>
+              <span id="span2">二</span>
+            </div>
+          </div>
+        </div>
+      `;
+      setRect(document.getElementById('section')!, 50, 50, 700, 500);
+      setRect(document.getElementById('card')!, 100, 100, 500, 400);
+      setRect(document.getElementById('row')!, 120, 120, 400, 100);
+      setRect(document.getElementById('span1')!, 130, 140, 80, 30);
+      setRect(document.getElementById('span2')!, 230, 140, 80, 30);
+
+      const selection = rect(110, 110, 530, 230);
+      expect(select(selection, 'top-level')).toEqual(['row']);
+      expect(select(selection, 'all')).toEqual(['row', 'span1', 'span2']);
+    });
+
+    it('场景 E：完整包住整个 card 但未包住外层 section 时不包含 section', () => {
+      document.body.innerHTML = `
+        <div id="section">
+          <div id="card">
+            <div id="row">
+              <span id="span1">一</span>
+              <span id="span2">二</span>
+            </div>
+          </div>
+        </div>
+      `;
+      setRect(document.getElementById('section')!, 50, 50, 700, 500);
+      setRect(document.getElementById('card')!, 100, 100, 500, 400);
+      setRect(document.getElementById('row')!, 120, 120, 400, 100);
+      setRect(document.getElementById('span1')!, 130, 140, 80, 30);
+      setRect(document.getElementById('span2')!, 230, 140, 80, 30);
+
+      const selection = rect(90, 90, 610, 510);
+      expect(select(selection, 'top-level')).toEqual(['card']);
+      expect(select(selection, 'all')).toEqual(['card', 'row', 'span1', 'span2']);
+    });
+
+    it('场景 F：选区落在单一叶元素内部或无子元素容器内时命中该最深元素', () => {
+      document.body.innerHTML = `
+        <div id="section">
+          <div id="card">
+            <p id="leaf">叶元素文本</p>
+          </div>
+        </div>
+        <div id="outer">
+          <div id="blank"></div>
+        </div>
+      `;
+      setRect(document.getElementById('section')!, 50, 50, 700, 500);
+      setRect(document.getElementById('card')!, 100, 100, 500, 300);
+      setRect(document.getElementById('leaf')!, 120, 140, 200, 40);
+      setRect(document.getElementById('outer')!, 50, 550, 400, 150);
+      setRect(document.getElementById('blank')!, 100, 580, 200, 80);
+
+      const insideLeaf = rect(140, 150, 240, 160);
+      expect(select(insideLeaf, 'top-level')).toEqual(['leaf']);
+      expect(select(insideLeaf, 'all')).toEqual(['leaf']);
+
+      // 选区落在空白容器 blank 内部（没有任何相交子元素），只命中 blank 而非更外层 outer
+      const insideBlank = rect(120, 600, 140, 620);
+      expect(select(insideBlank, 'top-level')).toEqual(['blank']);
+      expect(select(insideBlank, 'all')).toEqual(['blank']);
+    });
   });
 
   describe('避免误选页面根容器', () => {
