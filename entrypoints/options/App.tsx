@@ -1,5 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
+import {
+  DEFAULT_AREA_SELECT_SCOPE,
+  normalizeAreaSelectScope,
+} from '../../core/area-select-scope';
 import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
 import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
@@ -15,8 +19,15 @@ import {
   shortcutEquals,
   shortcutFromKeyboardEvent,
 } from '../../core/shortcut';
-import { loadCopyMode, loadShortcutConfig, saveCopyMode, saveShortcutConfig } from '../../core/storage';
-import type { CopyMode, ShortcutConfig } from '../../core/types';
+import {
+  loadAreaSelectScope,
+  loadCopyMode,
+  loadShortcutConfig,
+  saveAreaSelectScope,
+  saveCopyMode,
+  saveShortcutConfig,
+} from '../../core/storage';
+import type { AreaSelectScope, CopyMode, ShortcutConfig } from '../../core/types';
 import { buildCopyModeExamples } from './copy-mode-example';
 
 type FeedbackTone = 'success' | 'error' | 'info';
@@ -42,6 +53,30 @@ const COPY_MODE_OPTIONS: Array<{
     description:
       '页面路径 + 仅保留一层闭合 HTML（深层用 … 省略）+ 去除 CSS 与空行，更省 Token。',
     features: ['去除 CSS', '仅保留一层子元素', '省 Token'],
+  },
+];
+
+const AREA_SCOPE_OPTIONS: Array<{
+  value: AreaSelectScope;
+  title: string;
+  hint?: string;
+  description: string;
+  features: string[];
+}> = [
+  {
+    value: 'top-level',
+    title: '仅包含父元素',
+    hint: '默认',
+    description:
+      '框选到父容器时只保留最外层父元素，不重复加入内部子孙元素；适合大多数场景，提示词更干净。',
+    features: ['祖先去重', '只保留顶级父元素', '结果简洁'],
+  },
+  {
+    value: 'all',
+    title: '包含所有元素',
+    description:
+      '保留选区命中的全部元素（包含父子层级），不做父子包含剔除；适合需要逐个引用细粒度元素的场景。',
+    features: ['保留父子层级', '不做祖先去重', '元素更多'],
   },
 ];
 
@@ -84,20 +119,29 @@ export function App() {
     normal: null,
     compact: null,
   });
+  const [areaScope, setAreaScope] = useState<AreaSelectScope>(DEFAULT_AREA_SELECT_SCOPE);
+  const [areaScopeSaving, setAreaScopeSaving] = useState(false);
+  const [areaScopeFeedback, setAreaScopeFeedback] = useState<Feedback | null>(null);
+  const areaScopeButtonRefs = useRef<Record<AreaSelectScope, HTMLButtonElement | null>>({
+    'top-level': null,
+    all: null,
+  });
   const examples = useMemo(() => buildCopyModeExamples(), []);
 
-  // 读取已保存的快捷键与复制模式；缺失或非法时回退默认值
+  // 读取已保存的快捷键、复制模式与范围选择策略；缺失或非法时回退默认值
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [storedShortcut, storedCopyMode] = await Promise.all([
+      const [storedShortcut, storedCopyMode, storedAreaScope] = await Promise.all([
         loadShortcutConfig(),
         loadCopyMode(),
+        loadAreaSelectScope(),
       ]);
       if (cancelled) return;
       const config = storedShortcut ?? { ...DEFAULT_SHORTCUT };
       setSaved(config);
       setCopyMode(storedCopyMode);
+      setAreaScope(normalizeAreaSelectScope(storedAreaScope));
       setLoaded(true);
     })();
     return () => {
@@ -121,6 +165,44 @@ export function App() {
       setModeFeedback({ tone: 'error', message: '保存失败，请重试。' });
     }
   }, [copyMode, modeSaving]);
+
+  const changeAreaScope = useCallback(async (next: AreaSelectScope): Promise<void> => {
+    if (next === areaScope || areaScopeSaving) return;
+    setAreaScopeSaving(true);
+    const ok = await saveAreaSelectScope(next);
+    setAreaScopeSaving(false);
+    if (ok) {
+      setAreaScope(next);
+      const label = AREA_SCOPE_OPTIONS.find((option) => option.value === next)?.title ?? next;
+      setAreaScopeFeedback({
+        tone: 'success',
+        message: `已切换为${label}，所有已打开网页立即生效。`,
+      });
+    } else {
+      setAreaScopeFeedback({ tone: 'error', message: '保存失败，请重试。' });
+    }
+  }, [areaScope, areaScopeSaving]);
+
+  const handleAreaScopeKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: AreaSelectScope,
+  ): void => {
+    const isNextKey = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+    const isPrevKey = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+    if (!isNextKey && !isPrevKey) return;
+    event.preventDefault();
+    if (!loaded || areaScopeSaving) return;
+    const currentIndex = AREA_SCOPE_OPTIONS.findIndex((option) => option.value === current);
+    if (currentIndex < 0) return;
+    const step = isNextKey ? 1 : -1;
+    const nextOption =
+      AREA_SCOPE_OPTIONS[
+        (currentIndex + step + AREA_SCOPE_OPTIONS.length) % AREA_SCOPE_OPTIONS.length
+      ];
+    if (!nextOption) return;
+    areaScopeButtonRefs.current[nextOption.value]?.focus();
+    void changeAreaScope(nextOption.value);
+  };
 
   const handleModeKeyDown = (
     event: React.KeyboardEvent<HTMLButtonElement>,
@@ -265,6 +347,8 @@ export function App() {
 
   const currentCopyModeTitle =
     COPY_MODE_OPTIONS.find((option) => option.value === copyMode)?.title ?? copyMode;
+  const currentAreaScopeTitle =
+    AREA_SCOPE_OPTIONS.find((option) => option.value === areaScope)?.title ?? areaScope;
   const currentShortcutLabel = formatShortcut(saved, isMac);
 
   return (
@@ -294,6 +378,9 @@ export function App() {
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] font-medium text-[#0f1419]">
             <span className="h-1.5 w-1.5 rounded-full bg-[#0f1419]" />
             复制模式：{currentCopyModeTitle}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
+            框选范围：<span className="font-medium text-[#0f1419]">{currentAreaScopeTitle}</span>
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
             快捷键：
@@ -452,8 +539,144 @@ export function App() {
         </div>
       </section>
 
-      {/* 区块二：复制模式与真实示例对比 */}
+      {/* 区块二：范围选择（拖拽框选）的元素命中范围 */}
       <section
+        data-vpb-area-scope-section=""
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
+      >
+        <div className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
+                <AreaScopeIcon />
+              </span>
+              <h2 className="text-[14px] font-semibold text-[#0f1419]">框选元素范围</h2>
+            </div>
+            <span className="text-[11.5px] text-[#536471]">选择即保存</span>
+          </div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
+            使用范围选择模式（拖拽框选页面元素）时，决定选区命中的元素以何种层级策略加入输入框。
+          </p>
+
+          <div
+            role="radiogroup"
+            aria-label="框选元素范围"
+            className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
+          >
+            {AREA_SCOPE_OPTIONS.map((option) => {
+              const selected = areaScope === option.value;
+              const locked = !loaded || areaScopeSaving;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-disabled={locked}
+                  tabIndex={selected ? 0 : -1}
+                  disabled={!loaded}
+                  ref={(node) => {
+                    areaScopeButtonRefs.current[option.value] = node;
+                  }}
+                  onClick={() => {
+                    if (locked) return;
+                    void changeAreaScope(option.value);
+                  }}
+                  onKeyDown={(event) => handleAreaScopeKeyDown(event, option.value)}
+                  className={[
+                    'flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all',
+                    locked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+                    selected
+                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419,0_6px_18px_rgba(15,20,25,0.06)]'
+                      : locked
+                        ? 'border-[#eff3f4] bg-[#f7f9f9]'
+                        : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
+                  ].join(' ')}
+                >
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13.5px] font-semibold text-[#0f1419]">
+                        {option.title}
+                      </span>
+                      {option.hint && (
+                        <span
+                          className={[
+                            'rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                            selected
+                              ? 'bg-[#0f1419]/[0.06] text-[#0f1419]'
+                              : 'border border-[#eff3f4] bg-white text-[#536471]',
+                          ].join(' ')}
+                        >
+                          {option.hint}
+                        </span>
+                      )}
+                    </span>
+                    {selected && (
+                      <span className="rounded-full bg-[#0f1419] px-2 py-0.5 text-[10.5px] font-medium text-white">
+                        已选
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[12px] leading-relaxed text-[#536471]">
+                    {option.description}
+                  </span>
+                  <span className="flex flex-wrap gap-1.5">
+                    {option.features.map((feature) => (
+                      <span
+                        key={feature}
+                        className={[
+                          'rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                          selected
+                            ? 'border-[#0f1419]/15 bg-[#0f1419]/[0.05] text-[#0f1419]'
+                            : 'border-[#eff3f4] bg-white text-[#536471]',
+                        ].join(' ')}
+                      >
+                        {feature}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {areaScope === 'all' && (
+            <div
+              role="note"
+              data-vpb-area-scope-tip=""
+              className="mt-4 flex items-start gap-2 rounded-xl border border-[#0f1419]/25 bg-[#f7f9f9] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#0f1419]"
+            >
+              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#0f1419]" />
+              <span>
+                选择包含所有元素可能会选中过多冗余元素（建议多数场景使用“仅包含父元素”）。
+              </span>
+            </div>
+          )}
+
+          {areaScopeFeedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={[
+                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                feedbackClasses[areaScopeFeedback.tone],
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  areaScopeFeedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                ].join(' ')}
+              />
+              <span>{areaScopeFeedback.message}</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* 区块三：复制模式与真实示例对比 */}
+      <section
+        data-vpb-copy-mode-section=""
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
       >
         <div className="p-5">
@@ -772,6 +995,28 @@ function formatModifierPreview(event: KeyboardEvent, isMac: boolean): string {
   if (parts.length === 0) return '';
   parts.push('…');
   return parts.join(' + ');
+}
+
+function AreaScopeIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8V5a1 1 0 011-1h3" />
+      <path d="M16 4h3a1 1 0 011 1v3" />
+      <path d="M20 16v3a1 1 0 01-1 1h-3" />
+      <path d="M8 20H5a1 1 0 01-1-1v-3" />
+      <rect x="8" y="8" width="8" height="8" rx="1" strokeDasharray="2 2" />
+    </svg>
+  );
 }
 
 function CopyIcon() {

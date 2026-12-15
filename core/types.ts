@@ -1,10 +1,13 @@
 import type { JSONContent } from '@tiptap/core';
 
 /** 插件运行状态 */
-export type AppMode = 'hidden' | 'editing' | 'selecting';
+export type AppMode = 'hidden' | 'editing' | 'selecting' | 'area-selecting';
 
 /** 复制到剪贴板时的内容模式 */
 export type CopyMode = 'normal' | 'compact';
+
+/** 范围选择模式的元素命中层级策略 */
+export type AreaSelectScope = 'top-level' | 'all';
 
 /**
  * 从网页元素中提取的快照。

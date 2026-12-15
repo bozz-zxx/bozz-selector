@@ -1,0 +1,283 @@
+import type { AreaSelectScope } from '../../../core/types';
+
+/** 视口坐标系下的矩形（clientX / clientY / getBoundingClientRect 同一坐标系） */
+export interface SelectionRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface ViewportSize {
+  width: number;
+  height: number;
+}
+
+export interface AreaCandidate {
+  element: Element;
+  rect: SelectionRect;
+}
+
+export interface CollectAreaCandidatesOptions {
+  doc?: Document;
+  /** 遍历范围容器，默认为 document.body（不包含容器自身） */
+  root?: Element | null;
+  /** 插件宿主（Shadow Host），其自身与内部元素全部忽略 */
+  pluginRoot?: Element | null;
+  /** 视口尺寸，默认读取 document.defaultView */
+  viewport?: ViewportSize;
+}
+
+/** 永远不参与框选的元数据 / 文档根元素 */
+const IGNORED_TAGS = new Set([
+  'html',
+  'head',
+  'title',
+  'base',
+  'body',
+  'script',
+  'style',
+  'meta',
+  'link',
+  'noscript',
+]);
+
+/** 常见应用挂载容器 id（小写），避免把整页根容器当成顶级父元素吃掉全部内容 */
+const APP_ROOT_IDS = new Set(['app', 'root', '__next', '__nuxt']);
+
+/** 插件自身绘制的蒙版 / 高亮 / 选框层，不应被当作页面元素命中 */
+const PLUGIN_OVERLAY_ATTRIBUTES = [
+  'data-vpb-highlight',
+  'data-vpb-selected',
+  'data-vpb-area-box',
+  'data-vpb-area-preview',
+];
+
+/** 判定元素与矩形相交时允许的贴边误差（px） */
+const CONTAIN_TOLERANCE = 0.5;
+
+function getViewport(doc: Document): ViewportSize {
+  const win = doc.defaultView;
+  return {
+    width: win?.innerWidth || 1024,
+    height: win?.innerHeight || 768,
+  };
+}
+
+function toSelectionRect(rect: DOMRect | DOMRectReadOnly): SelectionRect {
+  const left = Number.isFinite(rect.left) ? rect.left : 0;
+  const top = Number.isFinite(rect.top) ? rect.top : 0;
+  const width = Number.isFinite(rect.width) ? rect.width : rect.right - rect.left;
+  const height = Number.isFinite(rect.height) ? rect.height : rect.bottom - rect.top;
+  return {
+    left,
+    top,
+    right: Number.isFinite(rect.right) ? rect.right : left + width,
+    bottom: Number.isFinite(rect.bottom) ? rect.bottom : top + height,
+  };
+}
+
+/** 把任意两个拖拽端点归一化为 left <= right、top <= bottom 的矩形 */
+export function normalizeSelectionRect(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+): SelectionRect {
+  return {
+    left: Math.min(startX, endX),
+    top: Math.min(startY, endY),
+    right: Math.max(startX, endX),
+    bottom: Math.max(startY, endY),
+  };
+}
+
+export function rectWidth(rect: SelectionRect): number {
+  return Math.max(rect.right - rect.left, 0);
+}
+
+export function rectHeight(rect: SelectionRect): number {
+  return Math.max(rect.bottom - rect.top, 0);
+}
+
+/** 严格相交：仅贴边（面积为 0）不算命中 */
+export function rectsIntersect(a: SelectionRect, b: SelectionRect): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+/** outer 是否完整包含 inner（容忍 0.5px 的亚像素误差） */
+export function rectContains(outer: SelectionRect, inner: SelectionRect): boolean {
+  return (
+    inner.left >= outer.left - CONTAIN_TOLERANCE &&
+    inner.top >= outer.top - CONTAIN_TOLERANCE &&
+    inner.right <= outer.right + CONTAIN_TOLERANCE &&
+    inner.bottom <= outer.bottom + CONTAIN_TOLERANCE
+  );
+}
+
+function isPluginOverlayElement(element: Element): boolean {
+  return PLUGIN_OVERLAY_ATTRIBUTES.some((attribute) => element.hasAttribute(attribute));
+}
+
+function isHiddenByStyle(element: Element): boolean {
+  const view = element.ownerDocument?.defaultView;
+  if (!view || typeof view.getComputedStyle !== 'function') return false;
+  try {
+    const style = view.getComputedStyle(element);
+    return (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 页面级根容器：body/html、main 语义容器与常见应用挂载根节点 */
+function isPageRootElement(element: Element, body: Element | null): boolean {
+  if (!body) return false;
+  const doc = element.ownerDocument;
+  if (element === body || element === doc?.documentElement) return true;
+  const tag = element.tagName.toLowerCase();
+  if (tag === 'main') return true;
+  if ((element.getAttribute('role') || '').toLowerCase() === 'main') return true;
+  if (APP_ROOT_IDS.has(element.id.toLowerCase())) return true;
+  return false;
+}
+
+function fillsViewport(rect: SelectionRect, viewport: ViewportSize): boolean {
+  const width = Math.max(viewport.width, 1);
+  const height = Math.max(viewport.height, 1);
+  return rectWidth(rect) >= width * 0.9 && rectHeight(rect) >= height * 0.75;
+}
+
+/**
+ * 判断元素是否是「包裹整个页面的布局容器」。
+ * 这类元素永远不作为框选结果，否则一旦选区覆盖页面就会被它吃掉所有内容；
+ * 过滤后其内部的真实内容区块仍然正常参与命中。
+ */
+function isPageLevelContainer(
+  element: Element,
+  rect: SelectionRect,
+  viewport: ViewportSize,
+  body: Element | null,
+): boolean {
+  if (isPageRootElement(element, body)) return true;
+  if (!fillsViewport(rect, viewport) || !body) return false;
+  // body 的直接子元素且铺满视口（典型如 #app 外层壳）视为页面根容器
+  if (element.parentElement === body) return true;
+  // 位于页面根容器内部、自身又铺满视口的布局壳（如 #app > .layout）同样排除
+  let cursor = element.parentElement;
+  while (cursor && cursor !== body) {
+    if (isPageRootElement(cursor, body)) return true;
+    if (cursor.parentElement === body) return true;
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
+
+function isIgnoredElement(element: Element): boolean {
+  const tag = element.tagName.toLowerCase();
+  if (IGNORED_TAGS.has(tag)) return true;
+  return isPluginOverlayElement(element);
+}
+
+function compareDocumentOrder(a: Element, b: Element): number {
+  if (a === b) return 0;
+  const position = a.compareDocumentPosition(b);
+  if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+  if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+  return 0;
+}
+
+/** 去重并保持 DOM 文档顺序 */
+export function dedupeInDocumentOrder(elements: Iterable<Element>): Element[] {
+  return Array.from(new Set(elements)).sort(compareDocumentOrder);
+}
+
+/**
+ * 祖先去重：若已命中元素 A 包含命中元素 B，则剔除 B，只保留最外层顶级父元素。
+ * 返回结果保持 DOM 文档顺序。
+ */
+export function filterTopLevelElements(elements: Iterable<Element>): Element[] {
+  const unique = dedupeInDocumentOrder(elements);
+  const set = new Set(unique);
+  return unique.filter((element) => {
+    let parent = element.parentElement;
+    while (parent) {
+      if (set.has(parent)) return false;
+      parent = parent.parentElement;
+    }
+    return true;
+  });
+}
+
+/**
+ * 收集页面上可参与框选的候选元素及其视口矩形。
+ * 在拖拽开始时调用一次并缓存，拖拽过程中只做纯矩形比较，避免逐帧触发布局计算。
+ */
+export function collectAreaCandidates(
+  options: CollectAreaCandidatesOptions = {},
+): AreaCandidate[] {
+  const doc = options.doc ?? document;
+  const body = doc.body;
+  const root = options.root ?? body;
+  if (!root) return [];
+  const viewport = options.viewport ?? getViewport(doc);
+  const pluginRoot = options.pluginRoot ?? null;
+  const result: AreaCandidate[] = [];
+  const elements = Array.from(root.querySelectorAll('*'));
+
+  for (const element of elements) {
+    if (isIgnoredElement(element)) continue;
+    if (pluginRoot && (element === pluginRoot || pluginRoot.contains(element))) continue;
+    if (isHiddenByStyle(element)) continue;
+    const rect = toSelectionRect(element.getBoundingClientRect());
+    if (rectWidth(rect) <= 0 || rectHeight(rect) <= 0) continue;
+    if (isPageLevelContainer(element, rect, viewport, body)) continue;
+    result.push({ element, rect });
+  }
+  return result;
+}
+
+/**
+ * 根据已收集的候选元素与选区矩形计算命中元素。
+ *
+ * 命中策略：
+ * 1. 仅与选区相交的候选参与比较；
+ * 2. 若存在被选区「完全包含」的元素，则优先只命中这些元素，避免把跨边界的
+ *    外部包裹容器一起选中；完全包含集合为空时再回退到全部相交元素，支持跨边界框选；
+ * 3. scope 为 top-level 时做祖先去重，只保留最外层父元素；为 all 时保留全部元素；
+ * 4. 结果去重并保持 DOM 顺序。
+ */
+export function selectAreaElementsFromCandidates(
+  candidates: readonly AreaCandidate[],
+  selectionRect: SelectionRect,
+  scope: AreaSelectScope,
+): Element[] {
+  const intersecting = candidates.filter((candidate) =>
+    rectsIntersect(candidate.rect, selectionRect),
+  );
+  if (intersecting.length === 0) return [];
+
+  const contained = intersecting.filter((candidate) =>
+    rectContains(selectionRect, candidate.rect),
+  );
+  const base = contained.length > 0 ? contained : intersecting;
+  const elements = base.map((candidate) => candidate.element);
+
+  return scope === 'all' ? dedupeInDocumentOrder(elements) : filterTopLevelElements(elements);
+}
+
+export function selectAreaElements(
+  selectionRect: SelectionRect,
+  scope: AreaSelectScope,
+  options: CollectAreaCandidatesOptions = {},
+): Element[] {
+  return selectAreaElementsFromCandidates(
+    collectAreaCandidates(options),
+    selectionRect,
+    scope,
+  );
+}

@@ -50,6 +50,14 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+function getCopyModeRadios(container: HTMLElement): HTMLButtonElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="复制模式"] [role="radio"]',
+    ),
+  );
+}
+
 describe('设置页复制模式选择', () => {
   it('默认选中简洁模式并展示详细/简洁两种模式的差异说明', async () => {
     const container = document.createElement('div');
@@ -61,7 +69,7 @@ describe('设置页复制模式选择', () => {
     });
     await flush();
 
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     expect(radios).toHaveLength(2);
     expect(radios[0]?.textContent).toContain('详细模式');
     expect(radios[0]?.getAttribute('aria-checked')).toBe('false');
@@ -96,17 +104,17 @@ describe('设置页复制模式选择', () => {
     });
     await flush();
 
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     await act(async () => {
       radios[0]?.click();
     });
     await flush();
 
     expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'normal' });
-    const updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const updated = Array.from(getCopyModeRadios(container));
     expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
     expect(updated[1]?.getAttribute('aria-checked')).toBe('false');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('详细模式');
+    expect(container.querySelector('[data-vpb-copy-mode-section] [role="status"]')?.textContent).toContain('详细模式');
 
     // 再次点击当前已选模式不会重复写入
     storageLocal.set.mockClear();
@@ -133,7 +141,7 @@ describe('设置页复制模式选择', () => {
     });
     await flush();
 
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     expect(radios[0]?.getAttribute('aria-checked')).toBe('false');
     expect(radios[1]?.getAttribute('aria-checked')).toBe('true');
 
@@ -155,7 +163,7 @@ describe('设置页复制模式选择', () => {
     });
     await flush();
 
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
     expect(radios[1]?.getAttribute('aria-checked')).toBe('false');
 
@@ -175,16 +183,16 @@ describe('设置页复制模式选择', () => {
     });
     await flush();
 
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     await act(async () => {
       radios[0]?.click();
     });
     await flush();
 
-    const updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const updated = Array.from(getCopyModeRadios(container));
     expect(updated[0]?.getAttribute('aria-checked')).toBe('false');
     expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('保存失败');
+    expect(container.querySelector('[data-vpb-copy-mode-section] [role="status"]')?.textContent).toContain('保存失败');
 
     await act(async () => {
       root.unmount();
@@ -373,7 +381,7 @@ describe('设置页复制模式示例对比区', () => {
 
   it('切换模式后「当前生效」高亮随选中模式联动，并可从对比卡片快捷切换', async () => {
     const { container, root } = await renderApp();
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
 
     await act(async () => {
       radios[0]?.click();
@@ -411,7 +419,7 @@ describe('设置页复制模式示例对比区', () => {
 
   it('复制模式单选组支持方向键切换并维护 roving tabIndex 与焦点', async () => {
     const { container, root } = await renderApp();
-    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    const radios = Array.from(getCopyModeRadios(container));
     expect(radios).toHaveLength(2);
     expect(radios[0]?.tabIndex).toBe(-1);
     expect(radios[1]?.tabIndex).toBe(0);
@@ -432,7 +440,7 @@ describe('设置页复制模式示例对比区', () => {
     // ArrowRight 从默认简洁模式循环到详细模式
     const rightEvent = await pressArrow(radios[1]!, 'ArrowRight');
     expect(rightEvent.defaultPrevented).toBe(true);
-    let updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    let updated = Array.from(getCopyModeRadios(container));
     expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
     expect(updated[1]?.getAttribute('aria-checked')).toBe('false');
     expect(updated[0]?.tabIndex).toBe(0);
@@ -442,7 +450,7 @@ describe('设置页复制模式示例对比区', () => {
 
     // ArrowUp 回到上一个模式（简洁模式）
     await pressArrow(updated[0]!, 'ArrowUp');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    updated = Array.from(getCopyModeRadios(container));
     expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
     expect(updated[1]?.tabIndex).toBe(0);
     expect(updated[0]?.tabIndex).toBe(-1);
@@ -450,7 +458,7 @@ describe('设置页复制模式示例对比区', () => {
 
     // ArrowDown 切到下一个模式（详细模式）
     await pressArrow(updated[1]!, 'ArrowDown');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    updated = Array.from(getCopyModeRadios(container));
     expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
     expect(updated[0]?.tabIndex).toBe(0);
     expect(updated[1]?.tabIndex).toBe(-1);
@@ -458,7 +466,7 @@ describe('设置页复制模式示例对比区', () => {
 
     // ArrowLeft 切回上一个模式（简洁模式）
     await pressArrow(updated[0]!, 'ArrowLeft');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    updated = Array.from(getCopyModeRadios(container));
     expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
     expect(updated[1]?.tabIndex).toBe(0);
     expect(updated[0]?.tabIndex).toBe(-1);
@@ -475,7 +483,7 @@ describe('设置页复制模式示例对比区', () => {
       key === STORAGE_KEYS.copyMode ? { [key]: 'normal' } : {},
     );
     const { container, root } = await renderApp();
-    let radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    let radios = Array.from(getCopyModeRadios(container));
 
     const createDeferred = (): { promise: Promise<void>; resolve: () => void } => {
       let resolve!: () => void;
@@ -497,7 +505,7 @@ describe('设置页复制模式示例对比区', () => {
     storageLocal.set.mockImplementationOnce(() => rightSave.promise);
     await pressArrow(radios[0]!, 'ArrowRight');
 
-    radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    radios = Array.from(getCopyModeRadios(container));
     expect(storageLocal.set).toHaveBeenCalledTimes(1);
     expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'compact' });
     expect(radios[1]?.disabled).toBe(false);
@@ -519,7 +527,7 @@ describe('设置页复制模式示例对比区', () => {
     });
     await flush();
 
-    radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    radios = Array.from(getCopyModeRadios(container));
     expect(storageLocal.set).toHaveBeenCalledTimes(1);
     expect(radios[0]?.getAttribute('aria-checked')).toBe('false');
     expect(radios[1]?.getAttribute('aria-checked')).toBe('true');
@@ -532,7 +540,7 @@ describe('设置页复制模式示例对比区', () => {
     storageLocal.set.mockImplementationOnce(() => leftSave.promise);
     await pressArrow(radios[1]!, 'ArrowLeft');
 
-    radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    radios = Array.from(getCopyModeRadios(container));
     expect(storageLocal.set).toHaveBeenCalledTimes(2);
     expect(storageLocal.set).toHaveBeenLastCalledWith({ [STORAGE_KEYS.copyMode]: 'normal' });
     expect(radios[0]?.disabled).toBe(false);
@@ -545,7 +553,7 @@ describe('设置页复制模式示例对比区', () => {
     });
     await flush();
 
-    radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    radios = Array.from(getCopyModeRadios(container));
     expect(storageLocal.set).toHaveBeenCalledTimes(2);
     expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
     expect(radios[1]?.getAttribute('aria-checked')).toBe('false');

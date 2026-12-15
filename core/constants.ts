@@ -40,6 +40,9 @@ export const TEXT_MAX_LENGTH = 500;
 /** 导出提示词的最大长度 */
 export const MAX_PROMPT_LENGTH = 60000;
 
+/** 范围选择模式的最小拖拽位移（px）：低于该值视为误点，不触发框选 */
+export const AREA_SELECT_DRAG_THRESHOLD = 4;
+
 /** 编辑器内容保存防抖（ms） */
 export const SAVE_DEBOUNCE_MS = 400;
 /** 窗口状态保存防抖（ms） */

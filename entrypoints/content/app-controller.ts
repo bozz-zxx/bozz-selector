@@ -3,10 +3,12 @@ import { TextSelection } from '@tiptap/pm/state';
 import { copyTextToClipboard } from '../../core/clipboard';
 import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
+import { DEFAULT_AREA_SELECT_SCOPE, normalizeAreaSelectScope } from '../../core/area-select-scope';
 import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/prompt-builder';
 import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
 import type {
   AppMode,
+  AreaSelectScope,
   CommandResponse,
   CopyMode,
   ElementSnapshot,
@@ -17,6 +19,8 @@ import type {
 } from '../../core/types';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
+import { AreaPicker } from './picker/area-picker';
+import type { SelectionRect } from './picker/area-selection';
 import { SelectedOverlayLayer } from './picker/selected-overlay';
 
 /** 可替换的选择器接口，便于单元测试注入 stub */
@@ -31,6 +35,14 @@ export interface PickerLike {
 export interface SelectedOverlayLike {
   update(elements: Iterable<Element>, visible: boolean): void;
   destroy(): void;
+}
+
+/** 可替换的范围选择器接口，便于单元测试注入 stub */
+export interface AreaPickerLike {
+  start(): void;
+  stop(): void;
+  destroy(): void;
+  readonly isActive?: boolean;
 }
 
 /** 最近一次选中元素在视口中的位置，供编辑器自动定位 */
@@ -69,16 +81,53 @@ export type CopyPromptResult =
 
 export interface AppControllerOptions {
   picker?: PickerLike;
+  /** 范围选择器实现，便于单元测试注入 stub */
+  areaPicker?: AreaPickerLike;
   /** 已选元素的半透明蒙版层实现，便于单元测试注入 */
   selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
   /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
+  /** 范围选择层级策略，缺省仅包含父元素 */
+  areaSelectScope?: AreaSelectScope;
   /** 剪贴板写入实现，便于单元测试注入 */
   copyText?: (text: string) => Promise<boolean>;
   /** 获取当前页面路径（含 query），便于单元测试注入 */
   getPagePath?: () => string;
+}
+
+/** 计算框选结果在视口中的联合包围盒，供输入框锚定定位；无效时回退到选区矩形 */
+function computeAreaAnchor(elements: Element[], fallback: SelectionRect): PickAnchor {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  let found = false;
+
+  for (const element of elements) {
+    if (!element.isConnected) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    found = true;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+
+  if (!found) {
+    return {
+      left: fallback.left,
+      top: fallback.top,
+      right: fallback.right,
+      bottom: fallback.bottom,
+      width: Math.max(fallback.right - fallback.left, 0),
+      height: Math.max(fallback.bottom - fallback.top, 0),
+    };
+  }
+
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
 
 /** 段落开头是否为第一个行内标签（此时「光标在文档开头」等于「光标跑到第一个标签之前」） */
@@ -108,7 +157,9 @@ export class AppController {
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
   private copyMode: CopyMode = DEFAULT_COPY_MODE;
+  private areaSelectScope: AreaSelectScope = DEFAULT_AREA_SELECT_SCOPE;
   private readonly picker: PickerLike;
+  private readonly areaPicker: AreaPickerLike;
   private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
   private readonly getPagePath: () => string;
@@ -121,6 +172,9 @@ export class AppController {
   constructor(options: AppControllerOptions = {}) {
     this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
     this.copyMode = normalizeCopyMode(options.copyMode);
+    this.areaSelectScope = normalizeAreaSelectScope(
+      options.areaSelectScope ?? DEFAULT_AREA_SELECT_SCOPE,
+    );
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
     this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
@@ -132,6 +186,15 @@ export class AppController {
         onAlreadySelected: () => this.emitToast('该元素已选择，无法重复选择', 'info'),
         onPick: (element, pickOptions) => this.handleElementPicked(element, pickOptions),
         onCancel: () => this.stopPicking(),
+      });
+    this.areaPicker =
+      options.areaPicker ??
+      new AreaPicker({
+        getPluginRoot: () => this.pluginHost,
+        isElementSelected: (element) => this.isElementSelected(element),
+        getScope: () => this.areaSelectScope,
+        onSelect: (elements, rect) => this.handleAreaSelected(elements, rect),
+        onCancel: () => this.stopAreaSelecting(),
       });
     this.keydownHandler = this.handleKeyDown;
     document.addEventListener('keydown', this.keydownHandler, true);
@@ -188,6 +251,15 @@ export class AppController {
     return this.copyMode;
   }
 
+  /** 更新范围选择层级策略；设置页保存后由 content script 通过 storage 变化调用 */
+  setAreaSelectScope(scope: AreaSelectScope): void {
+    this.areaSelectScope = normalizeAreaSelectScope(scope);
+  }
+
+  getAreaSelectScope(): AreaSelectScope {
+    return this.areaSelectScope;
+  }
+
   /** 当前页面路径（与复制内容开头的页面路径保持同一口径：pathname + search） */
   getCurrentPagePath(): string {
     return this.getPagePath();
@@ -237,26 +309,35 @@ export class AppController {
     const previousMode = this.modeValue;
     this.modeValue = mode;
 
-    if (mode === 'selecting') {
+    const selecting = mode === 'selecting';
+    const areaSelecting = mode === 'area-selecting';
+
+    // 两种选择模式互斥：先停掉不再使用的选择器，再启动目标选择器，
+    // 确保光标与叠加层的恢复/应用顺序正确（目标选择器最后设置光标）。
+    if (!selecting) this.picker.stop();
+    if (!areaSelecting) this.areaPicker.stop();
+
+    if (selecting || areaSelecting) {
       // 从 hidden 直接开始选择时不预先弹出输入框，选中元素后再展开；
       // 若输入框原本处于打开状态（editing），则保持可见方便继续补充元素。
       this.editorVisibleValue = previousMode !== 'hidden' && this.editorVisibleValue;
-      this.picker.start();
+      if (selecting) {
+        this.picker.start();
+      } else {
+        this.areaPicker.start();
+      }
       if (this.editorVisibleValue) {
         // 输入框已可见时保持编辑器焦点，方便多选间隙随时打字
         this.focusEditorSoon();
       }
+    } else if (mode === 'editing') {
+      this.editorVisibleValue = true;
+      // 打开编辑器或退出选择模式后，输入框自动获取焦点
+      this.focusEditorSoon();
     } else {
-      this.picker.stop();
-      if (mode === 'editing') {
-        this.editorVisibleValue = true;
-        // 打开编辑器或退出选择模式后，输入框自动获取焦点
-        this.focusEditorSoon();
-      } else {
-        this.editorVisibleValue = false;
-        // 输入框已隐藏，光标守护失去意义
-        this.stopCaretGuard();
-      }
+      this.editorVisibleValue = false;
+      // 输入框已隐藏，光标守护失去意义
+      this.stopCaretGuard();
     }
     this.refreshSelectedOverlay();
     this.emit();
@@ -283,10 +364,13 @@ export class AppController {
   }
 
   togglePicking(): void {
-    if (this.modeValue === 'editing') {
-      this.setMode('selecting');
-    } else if (this.modeValue === 'selecting') {
+    if (this.modeValue === 'selecting') {
       this.stopPicking();
+      return;
+    }
+    // editing 时进入单选；area-selecting 时与区域模式互斥，直接切换到单选
+    if (this.modeValue === 'editing' || this.modeValue === 'area-selecting') {
+      this.startPicking();
     }
   }
 
@@ -297,6 +381,24 @@ export class AppController {
   stopPicking(): void {
     if (this.modeValue !== 'selecting') return;
     // 若进入选择模式前输入框是隐藏的且本次未选中任何元素，退出选择时回到 hidden
+    this.setMode(this.editorVisibleValue ? 'editing' : 'hidden');
+  }
+
+  toggleAreaSelecting(): void {
+    if (this.modeValue === 'area-selecting') {
+      this.stopAreaSelecting();
+      return;
+    }
+    this.startAreaSelecting();
+  }
+
+  startAreaSelecting(): void {
+    this.setMode('area-selecting');
+  }
+
+  stopAreaSelecting(): void {
+    if (this.modeValue !== 'area-selecting') return;
+    // 若进入范围选择模式前输入框是隐藏的且本次未选中任何元素，退出时回到 hidden
     this.setMode(this.editorVisibleValue ? 'editing' : 'hidden');
   }
 
@@ -517,6 +619,7 @@ export class AppController {
     document.removeEventListener('pointerdown', this.handlePointerDown, true);
     this.stopCaretGuard();
     this.picker.destroy();
+    this.areaPicker.destroy();
     this.selectedOverlay.destroy();
     this.selectedElements.clear();
     this.knownElements.clear();
@@ -576,6 +679,64 @@ export class AppController {
       if (this.editorVisibleValue) {
         this.focusEditorSoon();
       }
+    }
+  }
+
+  /**
+   * 范围选择（拖拽框选）松手后的批量插入：
+   * 按传入顺序逐个提取快照并追加到文档末尾，统一刷新蒙版、定位锚点并给出一次汇总提示。
+   */
+  private handleAreaSelected(elements: Element[], selectionRect: SelectionRect): void {
+    const inserted: Element[] = [];
+    const seen = new Set<Element>();
+    let failed = 0;
+
+    for (const element of elements) {
+      if (seen.has(element)) continue;
+      seen.add(element);
+      if (this.isElementSelected(element) || !element.isConnected) continue;
+      try {
+        const snapshot = extractElementSnapshot(element);
+        // 先预注册到 knownElements，确保 insertSnapshot 同步触发 onUpdate 时能立即命中
+        this.knownElements.set(snapshot.id, element);
+        if (this.insertSnapshot(snapshot)) {
+          this.selectedElements.set(snapshot.id, element);
+          inserted.push(element);
+        } else {
+          this.knownElements.delete(snapshot.id);
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+
+    if (inserted.length === 0) {
+      if (failed > 0) {
+        this.emitToast('选中的元素信息提取失败', 'error');
+      } else {
+        this.emitToast('未选中任何元素', 'info');
+      }
+      return;
+    }
+
+    this.refreshSelectedOverlay();
+
+    const revealed = !this.editorVisibleValue;
+    this.editorVisibleValue = true;
+    // 先通知锚点位置，再触发显示渲染，避免输入框首次出现在屏幕底部闪跳
+    this.emitAnchor(computeAreaAnchor(inserted, selectionRect));
+    if (revealed) {
+      this.emit();
+    }
+    this.emitToast(
+      failed > 0
+        ? `已插入 ${inserted.length} 个元素，${failed} 个元素提取失败`
+        : `已插入 ${inserted.length} 个元素`,
+      failed > 0 ? 'info' : 'success',
+    );
+    if (this.editorVisibleValue) {
+      this.focusEditorSoon();
     }
   }
 
@@ -749,6 +910,13 @@ export class AppController {
         event.stopPropagation();
         event.stopImmediatePropagation();
         this.stopPicking();
+        return;
+      }
+      if (this.modeValue === 'area-selecting') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.stopAreaSelecting();
         return;
       }
       if (this.modeValue === 'editing') {

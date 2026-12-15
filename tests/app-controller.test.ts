@@ -1286,3 +1286,194 @@ describe('复制模式切换', () => {
     }
   });
 });
+
+describe('AppController 范围选择模式', () => {
+  function createAreaPickerStub() {
+    return {
+      start: vi.fn(),
+      stop: vi.fn(),
+      destroy: vi.fn(),
+    };
+  }
+
+  it('范围选择模式与单选模式互斥，可通过再次切换或 Esc 退出', () => {
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    try {
+      controller.open();
+      expect(controller.mode).toBe('editing');
+
+      areaPicker.stop.mockClear();
+      areaPicker.start.mockClear();
+      picker.start.mockClear();
+      picker.stop.mockClear();
+
+      controller.toggleAreaSelecting();
+      expect(controller.mode).toBe('area-selecting');
+      expect(areaPicker.start).toHaveBeenCalledTimes(1);
+      expect(picker.start).not.toHaveBeenCalled();
+      expect(areaPicker.stop).not.toHaveBeenCalled();
+
+      // 切到单选模式时自动关闭范围选择模式
+      controller.togglePicking();
+      expect(controller.mode).toBe('selecting');
+      expect(areaPicker.stop).toHaveBeenCalledTimes(1);
+      expect(picker.start).toHaveBeenCalledTimes(1);
+
+      // 再切回范围模式时自动关闭单选模式
+      picker.stop.mockClear();
+      areaPicker.start.mockClear();
+      controller.toggleAreaSelecting();
+      expect(controller.mode).toBe('area-selecting');
+      expect(picker.stop).toHaveBeenCalledTimes(1);
+      expect(areaPicker.start).toHaveBeenCalledTimes(1);
+
+      // Esc 退出范围选择模式，输入框可见时回到 editing
+      areaPicker.stop.mockClear();
+      const esc = pressKeys({ key: 'Escape', code: 'Escape' });
+      expect(esc.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+      expect(areaPicker.stop).toHaveBeenCalledTimes(1);
+
+      // 从 hidden 直接进入范围模式，未选中元素退出后回到 hidden
+      controller.close();
+      controller.startAreaSelecting();
+      expect(controller.mode).toBe('area-selecting');
+      expect(controller.editorVisible).toBe(false);
+      controller.stopAreaSelecting();
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+    } finally {
+      controller.destroy();
+      expect(areaPicker.destroy).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('范围框选批量插入：逐个追加元素标签、统一锚点并保持范围选择模式', () => {
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker: createPickerStub(), areaPicker });
+    const { editor, calls } = createEditorStub();
+    try {
+      document.body.innerHTML = `
+        <div id="card-a"><button id="btn-a">A</button></div>
+        <div id="card-b"><span id="txt-b">B</span></div>
+      `;
+      const cardA = document.getElementById('card-a')! as HTMLElement;
+      const cardB = document.getElementById('card-b')! as HTMLElement;
+      cardA.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 110, bottom: 60, width: 100, height: 40, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+      cardB.getBoundingClientRect = () =>
+        ({ left: 200, top: 30, right: 320, bottom: 80, width: 120, height: 50, x: 200, y: 30, toJSON: () => ({}) }) as DOMRect;
+
+      controller.attachEditor(editor);
+      const anchors: PickAnchor[] = [];
+      controller.onPickAnchor((anchor) => anchors.push(anchor));
+      const toast = vi.fn();
+      controller.onToast(toast);
+
+      controller.startAreaSelecting();
+      expect(controller.editorVisible).toBe(false);
+
+      (
+        controller as unknown as {
+          handleAreaSelected: (
+            elements: Element[],
+            rect: { left: number; top: number; right: number; bottom: number },
+          ) => void;
+        }
+      ).handleAreaSelected([cardA, cardB], { left: 50, top: 50, right: 450, bottom: 350 });
+
+      const inserts = calls.filter((call) => call.type === 'insertContentAt');
+      expect(inserts).toHaveLength(2);
+      expect(controller.isElementSelected(cardA)).toBe(true);
+      expect(controller.isElementSelected(cardB)).toBe(true);
+      expect(controller.editorVisible).toBe(true);
+      expect(controller.mode).toBe('area-selecting');
+      expect(anchors).toEqual([
+        { left: 10, top: 20, right: 320, bottom: 80, width: 310, height: 60 },
+      ]);
+      expect(toast).toHaveBeenLastCalledWith({ message: '已插入 2 个元素', tone: 'success' });
+
+      // 重复框选已选元素不会重复插入，给出轻量提示
+      (
+        controller as unknown as {
+          handleAreaSelected: (
+            elements: Element[],
+            rect: { left: number; top: number; right: number; bottom: number },
+          ) => void;
+        }
+      ).handleAreaSelected([cardA, cardB], { left: 50, top: 50, right: 450, bottom: 350 });
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(2);
+      expect(toast).toHaveBeenLastCalledWith({ message: '未选中任何元素', tone: 'info' });
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('范围框选未命中任何元素时不插入、不展示输入框，仅给出轻量提示', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      areaPicker: createAreaPickerStub(),
+    });
+    const { editor, calls } = createEditorStub();
+    try {
+      controller.attachEditor(editor);
+      const toast = vi.fn();
+      controller.onToast(toast);
+      controller.startAreaSelecting();
+
+      (
+        controller as unknown as {
+          handleAreaSelected: (
+            elements: Element[],
+            rect: { left: number; top: number; right: number; bottom: number },
+          ) => void;
+        }
+      ).handleAreaSelected([], { left: 0, top: 0, right: 100, bottom: 100 });
+
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(0);
+      expect(controller.editorVisible).toBe(false);
+      expect(controller.mode).toBe('area-selecting');
+      expect(toast).toHaveBeenLastCalledWith({ message: '未选中任何元素', tone: 'info' });
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('setAreaSelectScope 支持热切换并规范化非法值', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      areaPicker: createAreaPickerStub(),
+    });
+    try {
+      expect(controller.getAreaSelectScope()).toBe('top-level');
+      controller.setAreaSelectScope('all');
+      expect(controller.getAreaSelectScope()).toBe('all');
+      controller.setAreaSelectScope('weird' as never);
+      expect(controller.getAreaSelectScope()).toBe('top-level');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('构造时可指定初始范围选择策略并规范化', () => {
+    const allController = new AppController({
+      picker: createPickerStub(),
+      areaPicker: createAreaPickerStub(),
+      areaSelectScope: 'all',
+    });
+    const invalidController = new AppController({
+      picker: createPickerStub(),
+      areaPicker: createAreaPickerStub(),
+      areaSelectScope: 'unknown' as never,
+    });
+    try {
+      expect(allController.getAreaSelectScope()).toBe('all');
+      expect(invalidController.getAreaSelectScope()).toBe('top-level');
+    } finally {
+      allController.destroy();
+      invalidController.destroy();
+    }
+  });
+});

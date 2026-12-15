@@ -173,6 +173,8 @@ export function EditorWindow({
       onClick={() => controller.togglePicking()}
       title={mode === 'selecting' ? '退出选择模式 (Esc)' : '选择页面元素'}
       aria-label={mode === 'selecting' ? '退出选择模式' : '选择页面元素'}
+      aria-pressed={mode === 'selecting'}
+      data-vpb-select-button=""
       className={[
         'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors',
         mode === 'selecting'
@@ -184,10 +186,37 @@ export function EditorWindow({
     </button>
   );
 
+  const areaSelectActive = mode === 'area-selecting';
+  const areaSelectButton = (
+    <button
+      type="button"
+      onClick={() => controller.toggleAreaSelecting()}
+      title={
+        areaSelectActive
+          ? '退出范围选择模式 (Esc)'
+          : '范围选择模式（按住左键拖拽框选元素）'
+      }
+      aria-label={areaSelectActive ? '退出范围选择模式' : '范围选择模式（拖拽框选元素）'}
+      aria-pressed={areaSelectActive}
+      data-vpb-area-select-button=""
+      className={[
+        'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors',
+        areaSelectActive
+          ? 'border-[#0f1419] bg-[#0f1419] text-white shadow-[0_0_0_2px_rgba(15,20,25,0.14)] hover:bg-[#272c30]'
+          : 'border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
+      ].join(' ')}
+    >
+      <AreaSelectIcon />
+    </button>
+  );
+
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 items-center gap-1.5 px-2.5 py-1.5">
-        <div className="flex shrink-0 items-center">{selectButton}</div>
+        <div className="flex shrink-0 items-center gap-1">
+          {selectButton}
+          {areaSelectButton}
+        </div>
 
         <div className="vpb-editor-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-1">
           <EditorContent editor={editor} />
@@ -242,6 +271,28 @@ function CopyIcon() {
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="9" y="9" width="12" height="12" rx="2" />
       <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+    </svg>
+  );
+}
+
+function AreaSelectIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8V5a1 1 0 011-1h3" />
+      <path d="M16 4h3a1 1 0 011 1v3" />
+      <path d="M20 16v3a1 1 0 01-1 1h-3" />
+      <path d="M8 20H5a1 1 0 01-1-1v-3" />
+      <rect x="8" y="8" width="8" height="8" rx="1" strokeDasharray="2 2" />
     </svg>
   );
 }

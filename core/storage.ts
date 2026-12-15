@@ -1,8 +1,15 @@
 import type { JSONContent } from '@tiptap/core';
 import { browser } from 'wxt/browser';
+import { isAreaSelectScope } from './area-select-scope';
 import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from './copy-mode';
 import { isShortcutConfig } from './shortcut';
-import type { CopyMode, EditorWindowState, ShortcutConfig, StoredEditorContent } from './types';
+import type {
+  AreaSelectScope,
+  CopyMode,
+  EditorWindowState,
+  ShortcutConfig,
+  StoredEditorContent,
+} from './types';
 
 export const STORAGE_KEYS = {
   // v6：适配较大行高与标签安全留白（320×64），避免沿用旧版尺寸
@@ -11,6 +18,8 @@ export const STORAGE_KEYS = {
   shortcut: 'vpb:shortcut:v1',
   // v1：全局复制模式（内部值保留 normal / compact，normal 对外展示为「详细模式」）
   copyMode: 'vpb:copy-mode:v1',
+  // v1：全局范围选择模式（拖拽框选）层级策略
+  areaSelectScope: 'vpb:area-select-scope:v1',
   contentPrefix: 'vpb:content:',
 } as const;
 
@@ -147,6 +156,29 @@ export async function saveCopyMode(mode: CopyMode): Promise<boolean> {
   try {
     if (!isCopyMode(mode)) return false;
     await browser.storage.local.set({ [STORAGE_KEYS.copyMode]: mode });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 读取范围选择层级策略；缺失或非法时回退默认的「仅包含父元素」 */
+export async function loadAreaSelectScope(): Promise<AreaSelectScope> {
+  try {
+    const key = STORAGE_KEYS.areaSelectScope;
+    const result = await browser.storage.local.get(key);
+    const stored = result?.[key];
+    return isAreaSelectScope(stored) ? stored : 'top-level';
+  } catch {
+    return 'top-level';
+  }
+}
+
+/** 保存范围选择层级策略；仅接受 top-level / all，返回是否成功 */
+export async function saveAreaSelectScope(scope: AreaSelectScope): Promise<boolean> {
+  try {
+    if (!isAreaSelectScope(scope)) return false;
+    await browser.storage.local.set({ [STORAGE_KEYS.areaSelectScope]: scope });
     return true;
   } catch {
     return false;

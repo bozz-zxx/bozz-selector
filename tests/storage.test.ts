@@ -13,13 +13,20 @@ vi.mock('wxt/browser', () => ({
 }));
 
 import { browser } from 'wxt/browser';
+import {
+  DEFAULT_AREA_SELECT_SCOPE,
+  isAreaSelectScope,
+  normalizeAreaSelectScope,
+} from '../core/area-select-scope';
 import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from '../core/copy-mode';
 import { DEFAULT_SHORTCUT } from '../core/shortcut';
 import {
   getContentStorageKey,
   getPageKey,
+  loadAreaSelectScope,
   loadCopyMode,
   loadShortcutConfig,
+  saveAreaSelectScope,
   saveCopyMode,
   saveShortcutConfig,
   STORAGE_KEYS,
@@ -188,5 +195,66 @@ describe('saveCopyMode', () => {
   it('写入异常返回 false', async () => {
     storageLocal.set.mockRejectedValue(new Error('boom'));
     await expect(saveCopyMode('compact')).resolves.toBe(false);
+  });
+});
+
+
+describe('area-select-scope 默认值与规范化', () => {
+  it('默认仅包含父元素（top-level）', () => {
+    expect(DEFAULT_AREA_SELECT_SCOPE).toBe('top-level');
+    expect(isAreaSelectScope('top-level')).toBe(true);
+    expect(isAreaSelectScope('all')).toBe(true);
+    expect(isAreaSelectScope('deepest')).toBe(false);
+  });
+
+  it('缺失或非法值回退 top-level，all 保持不变', () => {
+    expect(normalizeAreaSelectScope(undefined)).toBe('top-level');
+    expect(normalizeAreaSelectScope('')).toBe('top-level');
+    expect(normalizeAreaSelectScope('children')).toBe('top-level');
+    expect(normalizeAreaSelectScope('all')).toBe('all');
+    expect(normalizeAreaSelectScope('top-level')).toBe('top-level');
+  });
+});
+
+describe('loadAreaSelectScope', () => {
+  it('读取已保存的 all 与 top-level', async () => {
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.areaSelectScope]: 'all' });
+    await expect(loadAreaSelectScope()).resolves.toBe('all');
+    expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.areaSelectScope);
+
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.areaSelectScope]: 'top-level' });
+    await expect(loadAreaSelectScope()).resolves.toBe('top-level');
+  });
+
+  it('缺失、非法值或读取异常时回退 top-level', async () => {
+    storageLocal.get.mockResolvedValue({});
+    await expect(loadAreaSelectScope()).resolves.toBe('top-level');
+
+    storageLocal.get.mockResolvedValue({ [STORAGE_KEYS.areaSelectScope]: 'weird' });
+    await expect(loadAreaSelectScope()).resolves.toBe('top-level');
+
+    storageLocal.get.mockRejectedValue(new Error('boom'));
+    await expect(loadAreaSelectScope()).resolves.toBe('top-level');
+  });
+});
+
+describe('saveAreaSelectScope', () => {
+  it('写入合法策略并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveAreaSelectScope('all')).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.areaSelectScope]: 'all',
+    });
+  });
+
+  it('非法策略不写入并返回 false', async () => {
+    await expect(saveAreaSelectScope('weird' as never)).resolves.toBe(false);
+    expect(storageLocal.set).not.toHaveBeenCalled();
+  });
+
+  it('写入异常返回 false', async () => {
+    storageLocal.set.mockRejectedValue(new Error('boom'));
+    await expect(saveAreaSelectScope('all')).resolves.toBe(false);
   });
 });
