@@ -7,6 +7,8 @@ import { DEFAULT_AREA_SELECT_SCOPE, normalizeAreaSelectScope } from '../../core/
 import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/prompt-builder';
 import {
   DEFAULT_AREA_SHORTCUT,
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   matchesShortcut,
   normalizeShortcut,
@@ -18,15 +20,21 @@ import type {
   CopyMode,
   ElementSnapshot,
   ExtensionCommand,
+  ScreenshotSnapshot,
   ShortcutConfig,
   ToastMessage,
   ToastTone,
 } from '../../core/types';
+import { createId } from '../../core/utils';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
 import { AreaPicker } from './picker/area-picker';
 import type { SelectionRect } from './picker/area-selection';
 import { SelectedOverlayLayer } from './picker/selected-overlay';
+import {
+  captureElementScreenshot,
+  type ScreenshotCaptureResult,
+} from './screenshot/capture';
 
 /** 可替换的选择器接口，便于单元测试注入 stub */
 export interface PickerLike {
@@ -94,6 +102,10 @@ export interface AppControllerOptions {
   shortcut?: ShortcutConfig;
   /** 进入范围选择（拖拽框选）模式的快捷键，缺省使用 Alt + Shift + Z */
   areaShortcut?: ShortcutConfig;
+  /** 清空输入框的快捷键，缺省使用 Alt + Shift + C */
+  clearShortcut?: ShortcutConfig;
+  /** 保存上一个选中元素截图的快捷键，缺省使用 Alt + Shift + S */
+  screenshotShortcut?: ShortcutConfig;
   /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
   /** 范围选择层级策略，缺省仅包含父元素 */
@@ -102,6 +114,11 @@ export interface AppControllerOptions {
   copyText?: (text: string) => Promise<boolean>;
   /** 获取当前页面路径（含 query），便于单元测试注入 */
   getPagePath?: () => string;
+  /** 元素截图实现，便于单元测试注入 */
+  captureScreenshot?: (
+    element: Element,
+    options: { pluginRoot?: Element | null },
+  ) => Promise<ScreenshotCaptureResult>;
 }
 
 /** 计算框选结果在视口中的联合包围盒，供输入框锚定定位；无效时回退到选区矩形 */
@@ -142,7 +159,7 @@ function startsWithTagNode(editor: Editor): boolean {
   const firstBlock = editor.state.doc.firstChild;
   const firstInline = firstBlock?.firstChild;
   const name = firstInline?.type.name;
-  return name === 'elementBlock' || name === 'pagePathTag';
+  return name === 'elementBlock' || name === 'pagePathTag' || name === 'screenshotBlock';
 }
 
 /**
@@ -160,10 +177,15 @@ export class AppController {
   private readonly selectedElements = new Map<string, Element>();
   /** 本标签页内曾选过的 blockId -> 页面元素缓存，用于撤销删除标签时恢复蒙版 */
   private readonly knownElements = new Map<string, Element>();
+  /** 最近一次选中的页面元素，供「保存元素截图」按钮与快捷键使用 */
+  private lastPickedElement: Element | null = null;
+  private capturingScreenshot = false;
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
   private areaShortcut: ShortcutConfig;
+  private clearShortcut: ShortcutConfig;
+  private screenshotShortcut: ShortcutConfig;
   private copyMode: CopyMode = DEFAULT_COPY_MODE;
   private areaSelectScope: AreaSelectScope = DEFAULT_AREA_SELECT_SCOPE;
   private readonly picker: PickerLike;
@@ -171,6 +193,10 @@ export class AppController {
   private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
   private readonly getPagePath: () => string;
+  private readonly captureScreenshot: (
+    element: Element,
+    options: { pluginRoot?: Element | null },
+  ) => Promise<ScreenshotCaptureResult>;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
   /** 光标守护窗口截止时间（ms）：窗口内发现原生光标被重置到段落开头就主动纠正 */
   private caretGuardUntil = 0;
@@ -183,12 +209,21 @@ export class AppController {
       options.areaShortcut ?? DEFAULT_AREA_SHORTCUT,
       DEFAULT_AREA_SHORTCUT,
     );
+    this.clearShortcut = normalizeShortcut(
+      options.clearShortcut ?? DEFAULT_CLEAR_SHORTCUT,
+      DEFAULT_CLEAR_SHORTCUT,
+    );
+    this.screenshotShortcut = normalizeShortcut(
+      options.screenshotShortcut ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      DEFAULT_SCREENSHOT_SHORTCUT,
+    );
     this.copyMode = normalizeCopyMode(options.copyMode);
     this.areaSelectScope = normalizeAreaSelectScope(
       options.areaSelectScope ?? DEFAULT_AREA_SELECT_SCOPE,
     );
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
+    this.captureScreenshot = options.captureScreenshot ?? captureElementScreenshot;
     this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
     this.picker =
       options.picker ??
@@ -259,6 +294,16 @@ export class AppController {
     this.areaShortcut = normalizeShortcut(shortcut, DEFAULT_AREA_SHORTCUT);
   }
 
+  /** 更新清空输入框快捷键配置 */
+  setClearShortcut(shortcut: ShortcutConfig): void {
+    this.clearShortcut = normalizeShortcut(shortcut, DEFAULT_CLEAR_SHORTCUT);
+  }
+
+  /** 更新保存元素截图快捷键配置 */
+  setScreenshotShortcut(shortcut: ShortcutConfig): void {
+    this.screenshotShortcut = normalizeShortcut(shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
+  }
+
   /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
   setCopyMode(copyMode: CopyMode): void {
     this.copyMode = normalizeCopyMode(copyMode);
@@ -293,6 +338,13 @@ export class AppController {
   getModeSnapshot = (): AppMode => this.modeValue;
 
   getEditorVisibleSnapshot = (): boolean => this.editorVisibleValue;
+
+  /** 是否存在可用于截图的最近选中元素（按钮状态与快照） */
+  hasScreenshotTarget(): boolean {
+    return Boolean(this.lastPickedElement?.isConnected);
+  }
+
+  getHasScreenshotTargetSnapshot = (): boolean => this.hasScreenshotTarget();
 
   onToast = (listener: (toast: ToastMessage) => void): (() => void) => {
     this.toastListeners.add(listener);
@@ -573,6 +625,77 @@ export class AppController {
     });
   }
 
+  /** 把元素截图作为可删除的缩略图标签追加到文档末尾 */
+  insertScreenshot(screenshot: ScreenshotSnapshot): boolean {
+    const inserted = this.appendInlineTagAtEnd({
+      type: 'screenshotBlock',
+      attrs: { blockId: screenshot.id, screenshot },
+    });
+    if (inserted) {
+      this.focusEditorSoon();
+    }
+    return inserted;
+  }
+
+  /** 对最近一次选中的元素截图并以缩略图加入输入框（按钮与快捷键共用） */
+  async captureScreenshotForLastSelected(): Promise<boolean> {
+    const element = this.lastPickedElement;
+    if (!element || !element.isConnected) {
+      if (element) {
+        this.lastPickedElement = null;
+        this.emit();
+      }
+      this.emitToast(
+        element ? '上一个选中的元素已从页面中移除，无法截图' : '请先选择一个页面元素再截图',
+        'info',
+      );
+      return false;
+    }
+    return this.captureElementToEditor(element);
+  }
+
+  private async captureElementToEditor(element: Element): Promise<boolean> {
+    const editor = this.editor;
+    if (!editor || editor.isDestroyed) {
+      this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
+      return false;
+    }
+    if (this.capturingScreenshot) return false;
+    this.capturingScreenshot = true;
+    try {
+      if (!element.isConnected) {
+        throw new Error('目标元素已从页面中移除');
+      }
+      const result = await this.captureScreenshot(element, { pluginRoot: this.pluginHost });
+      const tagName = element.tagName ? element.tagName.toLowerCase() : 'element';
+      const snapshot: ScreenshotSnapshot = {
+        id: createId(),
+        dataUrl: result.dataUrl,
+        width: result.width,
+        height: result.height,
+        tagName,
+        pageUrl: location.href,
+        pageTitle: document.title,
+        timestamp: Date.now(),
+      };
+      if (!this.insertScreenshot(snapshot)) return false;
+      if (this.modeValue === 'hidden') {
+        this.setMode('editing');
+      } else if (!this.editorVisibleValue) {
+        this.editorVisibleValue = true;
+        this.emit();
+      }
+      this.focusEditorSoon();
+      this.emitToast(`已保存 <${tagName}> 元素截图`, 'success');
+      return true;
+    } catch (error) {
+      this.emitToast(error instanceof Error ? error.message : '元素截图失败', 'error');
+      return false;
+    } finally {
+      this.capturingScreenshot = false;
+    }
+  }
+
   /**
    * 点击输入框下方的页面路径标签条时调用：
    * 把当前页面路径作为行内 tag 追加到文档末尾，并保持输入框聚焦。
@@ -640,6 +763,8 @@ export class AppController {
     this.selectedOverlay.destroy();
     this.selectedElements.clear();
     this.knownElements.clear();
+    this.lastPickedElement = null;
+    this.capturingScreenshot = false;
     this.editor = null;
     this.pluginHost = null;
     this.listeners.clear();
@@ -671,6 +796,8 @@ export class AppController {
         this.knownElements.delete(snapshot.id);
       } else {
         this.selectedElements.set(snapshot.id, element);
+        const targetChanged = this.lastPickedElement !== element;
+        this.lastPickedElement = element;
         this.refreshSelectedOverlay();
 
         const revealed = !this.editorVisibleValue;
@@ -684,7 +811,7 @@ export class AppController {
           width: rect.width,
           height: rect.height,
         });
-        if (revealed) {
+        if (revealed || targetChanged) {
           this.emit();
         }
         this.emitToast(`已插入 <${snapshot.tagName}> 元素`, 'success');
@@ -739,11 +866,16 @@ export class AppController {
 
     this.refreshSelectedOverlay();
 
+    // 最近一次选中的元素供「保存元素截图」按钮与快捷键使用
+    const lastInserted = inserted[inserted.length - 1] ?? null;
+    const targetChanged = lastInserted !== null && this.lastPickedElement !== lastInserted;
+    this.lastPickedElement = lastInserted;
+
     const revealed = !this.editorVisibleValue;
     this.editorVisibleValue = true;
     // 先通知锚点位置，再触发显示渲染，避免输入框首次出现在屏幕底部闪跳
     this.emitAnchor(computeAreaAnchor(inserted, selectionRect));
-    if (revealed) {
+    if (revealed || targetChanged) {
       this.emit();
     }
     this.emitToast(
@@ -946,32 +1078,49 @@ export class AppController {
     }
 
     // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
-    const isAreaShortcut = matchesShortcut(event, this.areaShortcut);
-    const isPickShortcut = matchesShortcut(event, this.shortcut);
-    if (!isAreaShortcut && !isPickShortcut) return;
+    if (matchesShortcut(event, this.shortcut)) {
+      // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
+      // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
+      // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
+      this.consumeShortcutEvent(event);
+      if (this.modeValue === 'hidden') {
+        // 编辑器关闭时直接打开并进入选择模式
+        this.startPicking();
+      } else {
+        // editing <-> selecting；在范围选择模式时切换到单选模式
+        this.togglePicking();
+      }
+      return;
+    }
 
-    // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
-    // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
-    // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-
-    if (isAreaShortcut) {
+    if (matchesShortcut(event, this.areaShortcut)) {
+      this.consumeShortcutEvent(event);
       // hidden -> 直接进入范围选择模式；再次按下退出（回到 editing 或 hidden），
       // 在 editing / selecting 下切换到范围选择模式，与点击范围选择按钮行为一致。
       this.toggleAreaSelecting();
       return;
     }
 
-    if (this.modeValue === 'hidden') {
-      // 编辑器关闭时直接打开并进入选择模式
-      this.startPicking();
-    } else {
-      // editing <-> selecting；在范围选择模式时切换到单选模式
-      this.togglePicking();
+    if (matchesShortcut(event, this.screenshotShortcut)) {
+      this.consumeShortcutEvent(event);
+      void this.captureScreenshotForLastSelected();
+      return;
+    }
+
+    if (matchesShortcut(event, this.clearShortcut)) {
+      // 编辑器未打开或从隐藏态进入选择模式、输入框尚未展开时不拦截清空快捷键，
+      // 避免误清空隐藏中的历史草稿或影响页面自身操作
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
+      this.consumeShortcutEvent(event);
+      this.clear();
     }
   };
+
+  private consumeShortcutEvent(event: KeyboardEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+  }
 
   private emit(): void {
     for (const listener of this.listeners) {

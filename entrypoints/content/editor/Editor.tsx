@@ -2,7 +2,7 @@ import type { JSONContent } from '@tiptap/core';
 import Placeholder from '@tiptap/extension-placeholder';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BrandZMark } from '../../../core/brand-logo';
 import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
 import { collectElementBlockIds } from '../../../core/prompt-builder';
@@ -14,6 +14,7 @@ import { PagePathIcon } from './components/PathTag';
 import { ElementBlock } from './extensions/ElementBlock';
 import { ImeAnchor } from './extensions/ImeAnchor';
 import { PagePathTag } from './extensions/PagePathTag';
+import { ScreenshotBlock } from './extensions/ScreenshotBlock';
 import { subscribePagePathChanges } from './page-path-sync';
 
 export interface EditorWindowProps {
@@ -29,6 +30,12 @@ export function EditorWindow({
 }: EditorWindowProps) {
   const [pageKey] = useState(() => getPageKey(location.href));
   const [pagePath, setPagePath] = useState(() => controller.getCurrentPagePath());
+  const [capturingScreenshot, setCapturingScreenshot] = useState(false);
+  const hasScreenshotTarget = useSyncExternalStore(
+    controller.subscribe,
+    controller.getHasScreenshotTargetSnapshot,
+    controller.getHasScreenshotTargetSnapshot,
+  );
   const loadedRef = useRef(false);
   const pathRowRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,6 +67,7 @@ export function EditorWindow({
       }),
       ElementBlock,
       PagePathTag,
+      ScreenshotBlock,
       ImeAnchor,
     ],
     content: { type: 'doc', content: [{ type: 'paragraph' }] },
@@ -167,6 +175,16 @@ export function EditorWindow({
     await controller.copyPrompt();
   }, [controller]);
 
+  const handleSaveScreenshot = useCallback(async () => {
+    if (capturingScreenshot || !controller.hasScreenshotTarget()) return;
+    setCapturingScreenshot(true);
+    try {
+      await controller.captureScreenshotForLastSelected();
+    } finally {
+      setCapturingScreenshot(false);
+    }
+  }, [capturingScreenshot, controller]);
+
   const selectButton = (
     <button
       type="button"
@@ -210,12 +228,43 @@ export function EditorWindow({
     </button>
   );
 
+  const screenshotDisabled = capturingScreenshot || !hasScreenshotTarget;
+  const screenshotButton = (
+    <button
+      type="button"
+      data-vpb-screenshot-button=""
+      onClick={() => void handleSaveScreenshot()}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      disabled={screenshotDisabled}
+      title={
+        capturingScreenshot
+          ? '正在保存截图…'
+          : hasScreenshotTarget
+            ? '保存所选元素截图'
+            : '请先选择一个页面元素再截图'
+      }
+      aria-label="保存所选元素截图"
+      className={[
+        'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors',
+        screenshotDisabled
+          ? 'cursor-not-allowed border-[#eff3f4] bg-[#f7f9f9] text-[#b8c4ca]'
+          : 'cursor-pointer border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
+      ].join(' ')}
+    >
+      <ScreenshotIcon />
+    </button>
+  );
+
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 items-center gap-1.5 px-2.5 py-1.5">
         <div className="flex shrink-0 items-center gap-1">
           {selectButton}
           {areaSelectButton}
+          {screenshotButton}
         </div>
 
         <div className="vpb-editor-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-1">
@@ -293,6 +342,25 @@ function AreaSelectIcon() {
       <path d="M20 16v3a1 1 0 01-1 1h-3" />
       <path d="M8 20H5a1 1 0 01-1-1v-3" />
       <rect x="8" y="8" width="8" height="8" rx="1" strokeDasharray="2 2" />
+    </svg>
+  );
+}
+
+function ScreenshotIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 8a2 2 0 0 1 2-2h2l1.2-1.8h5.6L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" />
+      <circle cx="12" cy="12.5" r="3.2" />
     </svg>
   );
 }

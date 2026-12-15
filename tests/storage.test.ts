@@ -25,11 +25,15 @@ import {
   getPageKey,
   loadAreaSelectScope,
   loadAreaShortcutConfig,
+  loadClearShortcutConfig,
   loadCopyMode,
+  loadScreenshotShortcutConfig,
   loadShortcutConfig,
   saveAreaSelectScope,
   saveAreaShortcutConfig,
+  saveClearShortcutConfig,
   saveCopyMode,
+  saveScreenshotShortcutConfig,
   saveShortcutConfig,
   STORAGE_KEYS,
 } from '../core/storage';
@@ -128,8 +132,23 @@ describe('saveShortcutConfig', () => {
   });
 });
 
-describe('范围选择快捷键存储', () => {
-  it('使用独立存储键读取合法配置', async () => {
+describe('范围选择与清空截图快捷键存储', () => {
+  const clearShortcut = {
+    code: 'KeyC',
+    ctrl: false,
+    alt: true,
+    shift: true,
+    meta: false,
+  };
+  const screenshotShortcut = {
+    code: 'KeyS',
+    ctrl: false,
+    alt: true,
+    shift: true,
+    meta: false,
+  };
+
+  it('范围选择使用独立存储键读取合法配置', async () => {
     storageLocal.get.mockResolvedValue({
       [STORAGE_KEYS.areaShortcut]: DEFAULT_AREA_SHORTCUT,
     });
@@ -138,9 +157,22 @@ describe('范围选择快捷键存储', () => {
     expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.areaShortcut);
   });
 
+  it('清空与截图使用独立存储键读取合法配置', async () => {
+    storageLocal.get
+      .mockResolvedValueOnce({ [STORAGE_KEYS.clearShortcut]: clearShortcut })
+      .mockResolvedValueOnce({ [STORAGE_KEYS.screenshotShortcut]: screenshotShortcut });
+
+    await expect(loadClearShortcutConfig()).resolves.toEqual(clearShortcut);
+    await expect(loadScreenshotShortcutConfig()).resolves.toEqual(screenshotShortcut);
+    expect(storageLocal.get).toHaveBeenNthCalledWith(1, STORAGE_KEYS.clearShortcut);
+    expect(storageLocal.get).toHaveBeenNthCalledWith(2, STORAGE_KEYS.screenshotShortcut);
+  });
+
   it('缺失或非法时返回 null', async () => {
     storageLocal.get.mockResolvedValue({});
     await expect(loadAreaShortcutConfig()).resolves.toBeNull();
+    await expect(loadClearShortcutConfig()).resolves.toBeNull();
+    await expect(loadScreenshotShortcutConfig()).resolves.toBeNull();
 
     storageLocal.get.mockResolvedValue({
       [STORAGE_KEYS.areaShortcut]: { ...DEFAULT_AREA_SHORTCUT, code: 'Escape' },
@@ -152,13 +184,27 @@ describe('范围选择快捷键存储', () => {
     storageLocal.set.mockResolvedValue(undefined);
 
     await expect(saveAreaShortcutConfig(DEFAULT_AREA_SHORTCUT)).resolves.toBe(true);
-    expect(storageLocal.set).toHaveBeenCalledWith({
+    expect(storageLocal.set).toHaveBeenLastCalledWith({
       [STORAGE_KEYS.areaShortcut]: DEFAULT_AREA_SHORTCUT,
+    });
+    await expect(saveClearShortcutConfig(clearShortcut)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenLastCalledWith({
+      [STORAGE_KEYS.clearShortcut]: clearShortcut,
+    });
+    await expect(saveScreenshotShortcutConfig(screenshotShortcut)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenLastCalledWith({
+      [STORAGE_KEYS.screenshotShortcut]: screenshotShortcut,
     });
   });
 
   it('非法配置不写入并返回 false', async () => {
     storageLocal.set.mockResolvedValue(undefined);
+    await expect(saveClearShortcutConfig({ ...clearShortcut, code: 'Escape' })).resolves.toBe(
+      false,
+    );
+    await expect(
+      saveScreenshotShortcutConfig({ ...screenshotShortcut, alt: false, ctrl: false, shift: false }),
+    ).resolves.toBe(false);
     await expect(
       saveAreaShortcutConfig({ ...DEFAULT_AREA_SHORTCUT, code: 'Escape' }),
     ).resolves.toBe(false);

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AREA_SHORTCUT,
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
   formatShortcutCompact,
@@ -125,11 +127,17 @@ describe('normalizeShortcut', () => {
     expect(normalizeShortcut(null)).toEqual(DEFAULT_SHORTCUT);
   });
 
-  it('支持指定回退默认值（范围选择快捷键）', () => {
+  it('支持传入自定义回退默认值', () => {
     expect(normalizeShortcut({ code: 'Escape' }, DEFAULT_AREA_SHORTCUT)).toEqual(
       DEFAULT_AREA_SHORTCUT,
     );
     expect(normalizeShortcut(undefined, DEFAULT_AREA_SHORTCUT)).toEqual(DEFAULT_AREA_SHORTCUT);
+    expect(normalizeShortcut({ code: 'Escape' }, DEFAULT_CLEAR_SHORTCUT)).toEqual(
+      DEFAULT_CLEAR_SHORTCUT,
+    );
+    expect(normalizeShortcut(null, DEFAULT_SCREENSHOT_SHORTCUT)).toEqual(
+      DEFAULT_SCREENSHOT_SHORTCUT,
+    );
   });
 
   it('合法值只保留已知字段', () => {
@@ -195,8 +203,8 @@ describe('formatShortcut', () => {
   });
 });
 
-describe('范围选择默认快捷键', () => {
-  it('默认为 Alt + Shift + Z，与元素选择默认键不冲突且非保留组合', () => {
+describe('新增快捷键默认值', () => {
+  it('范围选择默认为 Alt + Shift + Z', () => {
     expect(DEFAULT_AREA_SHORTCUT).toEqual({
       code: 'KeyZ',
       ctrl: false,
@@ -206,9 +214,37 @@ describe('范围选择默认快捷键', () => {
     });
     expect(formatShortcut(DEFAULT_AREA_SHORTCUT)).toBe('Alt + Shift + Z');
     expect(formatShortcutCompact(DEFAULT_AREA_SHORTCUT)).toBe('Alt+Shift+Z');
-    expect(shortcutEquals(DEFAULT_AREA_SHORTCUT, DEFAULT_SHORTCUT)).toBe(false);
-    expect(isReservedShortcut(DEFAULT_AREA_SHORTCUT)).toBe(false);
-    expect(isCommonEditingShortcut(DEFAULT_AREA_SHORTCUT)).toBe(false);
+  });
+
+  it('清空输入框默认为 Alt + Shift + C，截图默认为 Alt + Shift + S', () => {
+    expect(DEFAULT_CLEAR_SHORTCUT).toEqual({
+      code: 'KeyC',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+    expect(DEFAULT_SCREENSHOT_SHORTCUT).toEqual({
+      code: 'KeyS',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+  });
+
+  it('四个默认快捷键互不冲突且均非浏览器保留或常用编辑组合', () => {
+    const defaults = [
+      DEFAULT_SHORTCUT,
+      DEFAULT_AREA_SHORTCUT,
+      DEFAULT_CLEAR_SHORTCUT,
+      DEFAULT_SCREENSHOT_SHORTCUT,
+    ];
+    expect(new Set(defaults.map((item) => JSON.stringify(item))).size).toBe(4);
+    for (const item of defaults) {
+      expect(isReservedShortcut(item)).toBe(false);
+      expect(isCommonEditingShortcut(item)).toBe(false);
+    }
   });
 });
 

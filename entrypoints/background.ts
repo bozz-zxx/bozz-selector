@@ -1,10 +1,19 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import type { CommandMessage, CommandResponse } from '../core/types';
+import type {
+  CaptureVisibleTabMessage,
+  CaptureVisibleTabResponse,
+  CommandMessage,
+  CommandResponse,
+} from '../core/types';
 
 export default defineBackground(() => {
   browser.runtime.onMessage.addListener(
-    (message: unknown, _sender, sendResponse: (response: CommandResponse) => void) => {
+    (message: unknown, sender, sendResponse: (response: unknown) => void) => {
+      if (isCaptureVisibleTabMessage(message)) {
+        void captureVisibleTab(sender.tab?.windowId).then(sendResponse);
+        return true;
+      }
       if (!isCommandMessage(message)) return;
       void forwardCommand(message.command).then(sendResponse);
       return true;
@@ -16,6 +25,30 @@ function isCommandMessage(message: unknown): message is CommandMessage {
   if (!message || typeof message !== 'object') return false;
   const candidate = message as Partial<CommandMessage>;
   return candidate.type === 'vpb:command' && typeof candidate.command === 'string';
+}
+
+function isCaptureVisibleTabMessage(message: unknown): message is CaptureVisibleTabMessage {
+  if (!message || typeof message !== 'object') return false;
+  return (message as Partial<CaptureVisibleTabMessage>).type === 'vpb:capture-visible-tab';
+}
+
+/** 截取当前活动标签页的可见区域；裁剪与缩略处理在 content script 中完成 */
+async function captureVisibleTab(windowId?: number): Promise<CaptureVisibleTabResponse> {
+  try {
+    const dataUrl =
+      typeof windowId === 'number'
+        ? await browser.tabs.captureVisibleTab(windowId, { format: 'png' })
+        : await browser.tabs.captureVisibleTab({ format: 'png' });
+    if (!dataUrl) {
+      return { ok: false, error: '未能获取当前标签页截图' };
+    }
+    return { ok: true, dataUrl };
+  } catch {
+    return {
+      ok: false,
+      error: '无法截取当前标签页，请确认页面为普通网页并重试',
+    };
+  }
 }
 
 /** 把 popup 的指令转发给当前活动标签页中的 content script */

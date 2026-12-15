@@ -34,6 +34,23 @@ export interface ElementSnapshot {
   timestamp: number;
 }
 
+/** 元素截图快照：以缩略图形式嵌入输入框并随文档 JSON 持久化 */
+export interface ScreenshotSnapshot {
+  /** 每次插入时生成的唯一 ID */
+  id: string;
+  /** 裁剪后的缩略图 data URL（不进入复制文本） */
+  dataUrl: string;
+  /** 缩略图宽度（px） */
+  width: number;
+  /** 缩略图高度（px） */
+  height: number;
+  /** 被截图元素的标签名 */
+  tagName: string;
+  pageUrl: string;
+  pageTitle: string;
+  timestamp: number;
+}
+
 /** 编辑器内容块（结构化模型） */
 export type PromptBlock =
   | { type: 'element'; id: string; snapshot: ElementSnapshot }
@@ -69,6 +86,17 @@ export interface ShortcutConfig {
   alt: boolean;
   shift: boolean;
   meta: boolean;
+}
+
+/** content script 请求 background 截取当前可见标签页 */
+export interface CaptureVisibleTabMessage {
+  type: 'vpb:capture-visible-tab';
+}
+
+export interface CaptureVisibleTabResponse {
+  ok: boolean;
+  dataUrl?: string;
+  error?: string;
 }
 
 /** background 与 popup / content script 之间的命令 */

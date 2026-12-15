@@ -9,6 +9,8 @@ import { PRODUCT_NAME } from '../../core/constants';
 import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
 import {
   DEFAULT_AREA_SHORTCUT,
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
   formatShortcutCompact,
@@ -24,11 +26,15 @@ import {
 import {
   loadAreaSelectScope,
   loadAreaShortcutConfig,
+  loadClearShortcutConfig,
   loadCopyMode,
+  loadScreenshotShortcutConfig,
   loadShortcutConfig,
   saveAreaSelectScope,
   saveAreaShortcutConfig,
+  saveClearShortcutConfig,
   saveCopyMode,
+  saveScreenshotShortcutConfig,
   saveShortcutConfig,
 } from '../../core/storage';
 import type { AreaSelectScope, CopyMode, ShortcutConfig } from '../../core/types';
@@ -86,7 +92,7 @@ const AREA_SCOPE_OPTIONS: Array<{
 
 const CARD_SHADOW = 'shadow-[0_1px_4px_rgba(15,20,25,0.04)]';
 
-type ShortcutAction = 'pick' | 'area';
+type ShortcutAction = 'pick' | 'area' | 'clear' | 'screenshot';
 
 interface ShortcutItem {
   id: ShortcutAction;
@@ -108,21 +114,39 @@ const SHORTCUT_ITEMS: ShortcutItem[] = [
     description: '按下后进入范围选择模式，在页面上按住鼠标左键拖拽框选元素；再次按下或按 Esc 退出。',
     defaultValue: DEFAULT_AREA_SHORTCUT,
   },
+  {
+    id: 'clear',
+    title: '清空输入框',
+    description: '清空输入框中所有元素标签、截图、页面路径与文字，清空后可用 Ctrl + Z 撤销。',
+    defaultValue: DEFAULT_CLEAR_SHORTCUT,
+  },
+  {
+    id: 'screenshot',
+    title: '保存上一个选中元素截图',
+    description: '对最近一次选中的页面元素截图，并把缩略图添加到输入框。',
+    defaultValue: DEFAULT_SCREENSHOT_SHORTCUT,
+  },
 ];
 
 const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutConfig> = {
   pick: DEFAULT_SHORTCUT,
   area: DEFAULT_AREA_SHORTCUT,
+  clear: DEFAULT_CLEAR_SHORTCUT,
+  screenshot: DEFAULT_SCREENSHOT_SHORTCUT,
 };
 
 const SHORTCUT_LOADERS: Record<ShortcutAction, () => Promise<ShortcutConfig | null>> = {
   pick: loadShortcutConfig,
   area: loadAreaShortcutConfig,
+  clear: loadClearShortcutConfig,
+  screenshot: loadScreenshotShortcutConfig,
 };
 
 const SHORTCUT_SAVERS: Record<ShortcutAction, (config: ShortcutConfig) => Promise<boolean>> = {
   pick: saveShortcutConfig,
   area: saveAreaShortcutConfig,
+  clear: saveClearShortcutConfig,
+  screenshot: saveScreenshotShortcutConfig,
 };
 
 interface Feedback {
@@ -152,6 +176,8 @@ export function App() {
   const [saved, setSaved] = useState<Record<ShortcutAction, ShortcutConfig>>(() => ({
     pick: { ...DEFAULT_SHORTCUT },
     area: { ...DEFAULT_AREA_SHORTCUT },
+    clear: { ...DEFAULT_CLEAR_SHORTCUT },
+    screenshot: { ...DEFAULT_SCREENSHOT_SHORTCUT },
   }));
   const [loaded, setLoaded] = useState(false);
   const [recording, setRecording] = useState<ShortcutAction | null>(null);
@@ -178,9 +204,18 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [storedPick, storedArea, storedCopyMode, storedAreaScope] = await Promise.all([
+      const [
+        storedPick,
+        storedArea,
+        storedClear,
+        storedScreenshot,
+        storedCopyMode,
+        storedAreaScope,
+      ] = await Promise.all([
         SHORTCUT_LOADERS.pick(),
         SHORTCUT_LOADERS.area(),
+        SHORTCUT_LOADERS.clear(),
+        SHORTCUT_LOADERS.screenshot(),
         loadCopyMode(),
         loadAreaSelectScope(),
       ]);
@@ -188,6 +223,8 @@ export function App() {
       setSaved({
         pick: storedPick ?? { ...DEFAULT_SHORTCUT },
         area: storedArea ?? { ...DEFAULT_AREA_SHORTCUT },
+        clear: storedClear ?? { ...DEFAULT_CLEAR_SHORTCUT },
+        screenshot: storedScreenshot ?? { ...DEFAULT_SCREENSHOT_SHORTCUT },
       });
       setCopyMode(storedCopyMode);
       setAreaScope(normalizeAreaSelectScope(storedAreaScope));
@@ -354,7 +391,6 @@ export function App() {
         });
         return;
       }
-
       const duplicate = SHORTCUT_ITEMS.find(
         (item) => item.id !== recording && shortcutEquals(saved[item.id], candidate),
       );
@@ -482,7 +518,7 @@ export function App() {
             </span>
           </div>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
-            可分别为「选择页面元素」「范围选择（拖拽框选）」录制快捷键，保存后在任意网页立即生效。
+            可分别为「选择页面元素」「范围选择（拖拽框选）」「清空输入框」「保存上一个选中元素截图」录制快捷键，保存后在任意网页立即生效。
           </p>
 
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
@@ -607,7 +643,11 @@ export function App() {
                 </li>
                 <li className="flex gap-2">
                   <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键，两个功能不能使用相同组合。</span>
+                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键，四个功能不能使用相同组合。</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>清空快捷键只在输入框打开时生效；截图快捷键对最近一次选中的页面元素生效。</span>
                 </li>
                 <li className="flex gap-2">
                   <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
@@ -1059,6 +1099,7 @@ export function App() {
             <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
               <li>按下元素选择快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
               <li>按下范围选择快捷键进入拖拽框选模式，按住鼠标左键拖拽框选元素，松手后批量加入输入框；再次按下或按 Esc 退出。</li>
+              <li>默认 Alt + Shift + C 清空输入框内容，Alt + Shift + S 对上一个选中的元素截图并插入缩略图，均可在上方自定义。</li>
               <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
               <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
             </ul>
@@ -1067,7 +1108,7 @@ export function App() {
           <div className="border-t border-[#eff3f4] p-5 md:border-t-0">
             <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
             <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
-              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，两个功能不能使用相同组合。</li>
+              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，四个功能不能使用相同组合。</li>
               <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
               <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
               <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>

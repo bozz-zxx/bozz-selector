@@ -43,6 +43,12 @@ export const MAX_PROMPT_LENGTH = 60000;
 /** 范围选择模式的最小拖拽位移（px）：低于该值视为误点，不触发框选 */
 export const AREA_SELECT_DRAG_THRESHOLD = 4;
 
+/** 元素截图四周额外包含的上下文边距（px） */
+export const SCREENSHOT_PADDING_PX = 24;
+/** 保存到输入框的截图缩略图最大尺寸（px） */
+export const SCREENSHOT_THUMBNAIL_MAX_WIDTH = 320;
+export const SCREENSHOT_THUMBNAIL_MAX_HEIGHT = 240;
+
 /** 编辑器内容保存防抖（ms） */
 export const SAVE_DEBOUNCE_MS = 400;
 /** 窗口状态保存防抖（ms） */
