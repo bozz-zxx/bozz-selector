@@ -279,6 +279,53 @@ describe('设置页复制模式示例对比区', () => {
     });
   });
 
+  it('元素选择快捷键区块渲染在复制模式区块之前，示例 pre 具备限高滚动样式', async () => {
+    const { container, root } = await renderApp();
+
+    const headings = Array.from(container.querySelectorAll('h2')).map((heading) =>
+      heading.textContent?.trim(),
+    );
+    const shortcutIndex = headings.indexOf('元素选择快捷键');
+    const copyModeIndex = headings.indexOf('复制模式');
+    expect(shortcutIndex).toBeGreaterThanOrEqual(0);
+    expect(copyModeIndex).toBeGreaterThan(shortcutIndex);
+
+    const shortcutHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent?.trim() === '元素选择快捷键',
+    );
+    const copyModeHeading = Array.from(container.querySelectorAll('h2')).find(
+      (heading) => heading.textContent?.trim() === '复制模式',
+    );
+    expect(shortcutHeading?.compareDocumentPosition(copyModeHeading!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+
+    const normalPre = getExampleCard(container, 'normal').querySelector('pre');
+    const compactPre = getExampleCard(container, 'compact').querySelector('pre');
+    for (const pre of [normalPre, compactPre]) {
+      expect(pre).not.toBeNull();
+      const className = pre?.className ?? '';
+      expect(className).toContain('vpb-example-pre');
+      expect(className).toContain('max-h-60');
+      expect(className).toContain('overflow-y-auto');
+      expect(className).not.toContain('overflow-x-auto');
+      expect(className).toContain('whitespace-pre-wrap');
+      expect(className).toContain('break-words');
+      expect(className).toContain('[overflow-wrap:anywhere]');
+      expect(className).toContain('text-[11.5px]');
+      expect(className).toContain('leading-relaxed');
+    }
+
+    // 文本未删减，仍由真实复制链路完整生成
+    const examples = buildCopyModeExamples();
+    expect(normalPre?.textContent).toBe(examples.normal.text);
+    expect(compactPre?.textContent).toBe(examples.compact.text);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it('默认普通模式示例为当前生效，简洁模式示例作为对比参考', async () => {
     const { container, root } = await renderApp();
     const normalCard = getExampleCard(container, 'normal');

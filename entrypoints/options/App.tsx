@@ -306,7 +306,154 @@ export function App() {
         </div>
       </header>
 
-      {/* 区块一：复制模式与真实示例对比 */}
+      {/* 区块一：元素选择快捷键（桌面端左右两栏） */}
+      <section
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
+      >
+        <div className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
+                <KeyboardIcon />
+              </span>
+              <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
+            </div>
+            <span className="text-[11.5px] text-[#536471]">
+              默认 {formatShortcut(DEFAULT_SHORTCUT, isMac)}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
+            在任意网页按下快捷键即可直接开始选择元素，选中后再于元素下方展开提示词输入框。
+          </p>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <div className="min-w-0 rounded-xl border border-[#eff3f4] bg-white p-4">
+              {/* 快捷键显示 / 原地录制框 */}
+              <div
+                className={[
+                  'flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
+                  recording
+                    ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
+                    : 'border-[#eff3f4] bg-[#f7f9f9]',
+                ].join(' ')}
+                aria-live="polite"
+              >
+                {recording ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
+                    <span className="text-[13px] font-medium text-[#0f1419]">
+                      {recordingPreview || '请直接按下新的快捷键组合…'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {getShortcutParts(saved, isMac).map((part, index) => (
+                      <Fragment key={`${part}-${index}`}>
+                        {index > 0 && <span className="text-xs text-[#536471]">+</span>}
+                        <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
+                          {part}
+                        </kbd>
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+
+                <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
+                  {recording ? 'Esc 取消' : '按下即保存'}
+                </span>
+              </div>
+
+              {/* 按钮组：黑主按钮 + 白描边次按钮 */}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {recording ? (
+                  <button
+                    type="button"
+                    onClick={cancelRecording}
+                    className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
+                  >
+                    取消录制
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    disabled={!loaded || saving}
+                    className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    修改快捷键
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleReset()}
+                  disabled={
+                    !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
+                  }
+                  className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  恢复默认
+                </button>
+              </div>
+
+              {feedback && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={[
+                    'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                    feedbackClasses[feedback.tone],
+                  ].join(' ')}
+                >
+                  <span
+                    className={[
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                    ].join(' ')}
+                  />
+                  <span>{feedback.message}</span>
+                </div>
+              )}
+            </div>
+
+            <aside className="min-w-0 rounded-xl border border-[#eff3f4] bg-[#f7f9f9] p-4">
+              <h3 className="text-[12.5px] font-semibold text-[#0f1419]">快捷键生效说明</h3>
+              <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-[#536471]">
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>按下合法组合后立即自动保存，无需额外确认，所有已打开网页即时生效。</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键。</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>
+                    配置仅保存在本地{' '}
+                    <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] text-[#0f1419]">
+                      chrome.storage.local
+                    </code>
+                    ，不会上传任何数据。
+                  </span>
+                </li>
+              </ul>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {['Ctrl', 'Alt / Option', 'Cmd / Meta', 'A–Z', '0–9', 'F1–F12'].map((key) => (
+                  <span
+                    key={key}
+                    className="rounded-md border border-[#eff3f4] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#536471]"
+                  >
+                    {key}
+                  </span>
+                ))}
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      {/* 区块二：复制模式与真实示例对比 */}
       <section
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
       >
@@ -534,7 +681,7 @@ export function App() {
                   <div className="p-3.5 pt-3">
                     <pre
                       className={[
-                        'm-0 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-lg border px-3.5 py-3 font-mono text-[11.5px] leading-[1.65] [overflow-wrap:anywhere]',
+                        'vpb-example-pre m-0 max-h-60 max-w-full overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words rounded-lg border px-3 py-2.5 font-mono text-[11.5px] leading-relaxed [overflow-wrap:anywhere]',
                         active
                           ? 'border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]'
                           : 'border-[#eff3f4] bg-white text-[#536471]',
@@ -580,153 +727,6 @@ export function App() {
                 </article>
               );
             })}
-          </div>
-        </div>
-      </section>
-
-      {/* 区块二：元素选择快捷键（桌面端左右两栏） */}
-      <section
-        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
-      >
-        <div className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
-                <KeyboardIcon />
-              </span>
-              <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
-            </div>
-            <span className="text-[11.5px] text-[#536471]">
-              默认 {formatShortcut(DEFAULT_SHORTCUT, isMac)}
-            </span>
-          </div>
-          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
-            在任意网页按下快捷键即可直接开始选择元素，选中后再于元素下方展开提示词输入框。
-          </p>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <div className="min-w-0 rounded-xl border border-[#eff3f4] bg-white p-4">
-              {/* 快捷键显示 / 原地录制框 */}
-              <div
-                className={[
-                  'flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
-                  recording
-                    ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
-                    : 'border-[#eff3f4] bg-[#f7f9f9]',
-                ].join(' ')}
-                aria-live="polite"
-              >
-                {recording ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
-                    <span className="text-[13px] font-medium text-[#0f1419]">
-                      {recordingPreview || '请直接按下新的快捷键组合…'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {getShortcutParts(saved, isMac).map((part, index) => (
-                      <Fragment key={`${part}-${index}`}>
-                        {index > 0 && <span className="text-xs text-[#536471]">+</span>}
-                        <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
-                          {part}
-                        </kbd>
-                      </Fragment>
-                    ))}
-                  </div>
-                )}
-
-                <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
-                  {recording ? 'Esc 取消' : '按下即保存'}
-                </span>
-              </div>
-
-              {/* 按钮组：黑主按钮 + 白描边次按钮 */}
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                {recording ? (
-                  <button
-                    type="button"
-                    onClick={cancelRecording}
-                    className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
-                  >
-                    取消录制
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={startRecording}
-                    disabled={!loaded || saving}
-                    className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    修改快捷键
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void handleReset()}
-                  disabled={
-                    !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
-                  }
-                  className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  恢复默认
-                </button>
-              </div>
-
-              {feedback && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className={[
-                    'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
-                    feedbackClasses[feedback.tone],
-                  ].join(' ')}
-                >
-                  <span
-                    className={[
-                      'h-1.5 w-1.5 shrink-0 rounded-full',
-                      feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
-                    ].join(' ')}
-                  />
-                  <span>{feedback.message}</span>
-                </div>
-              )}
-            </div>
-
-            <aside className="min-w-0 rounded-xl border border-[#eff3f4] bg-[#f7f9f9] p-4">
-              <h3 className="text-[12.5px] font-semibold text-[#0f1419]">快捷键生效说明</h3>
-              <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-[#536471]">
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>按下合法组合后立即自动保存，无需额外确认，所有已打开网页即时生效。</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键。</span>
-                </li>
-                <li className="flex gap-2">
-                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>
-                    配置仅保存在本地{' '}
-                    <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] text-[#0f1419]">
-                      chrome.storage.local
-                    </code>
-                    ，不会上传任何数据。
-                  </span>
-                </li>
-              </ul>
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {['Ctrl', 'Alt / Option', 'Cmd / Meta', 'A–Z', '0–9', 'F1–F12'].map((key) => (
-                  <span
-                    key={key}
-                    className="rounded-md border border-[#eff3f4] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#536471]"
-                  >
-                    {key}
-                  </span>
-                ))}
-              </div>
-            </aside>
           </div>
         </div>
       </section>
