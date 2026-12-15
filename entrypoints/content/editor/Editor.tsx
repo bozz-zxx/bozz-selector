@@ -37,7 +37,8 @@ export function EditorWindow({
     controller.getHasScreenshotTargetSnapshot,
   );
   const loadedRef = useRef(false);
-  const pathRowRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   const saveDebounced = useMemo(
     () =>
@@ -143,16 +144,22 @@ export function EditorWindow({
     });
   }, [controller]);
 
-  // 测量编辑器内容与页面路径行高度之和，供外层窗口做动态高度与定位计算
+  // 测量正文输入区与底部工具栏高度之和，供外层窗口做动态高度与定位计算
   useEffect(() => {
     if (!editor) return;
     const dom = editor.view.dom as HTMLElement;
-    const row = pathRowRef.current;
+    const content = contentRef.current;
+    const toolbar = toolbarRef.current;
+    if (!content || !toolbar) return;
     let lastHeight = 0;
     const measure = () => {
-      const editorHeight = Math.ceil(dom.getBoundingClientRect().height);
-      const rowHeight = row ? Math.ceil(row.getBoundingClientRect().height) : 0;
-      const height = editorHeight + rowHeight;
+      // 正文滚动容器在高度受限时会收缩滚动，这里按编辑区自然高度 + 容器垂直内边距计算
+      const style = getComputedStyle(content);
+      const paddingY =
+        (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      const editorHeight = dom.getBoundingClientRect().height;
+      const toolbarHeight = Math.ceil(toolbar.getBoundingClientRect().height);
+      const height = Math.ceil(editorHeight + paddingY) + toolbarHeight;
       if (height > 0 && height !== lastHeight) {
         lastHeight = height;
         onContentHeightChange(height);
@@ -161,9 +168,9 @@ export function EditorWindow({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(dom);
-    if (row) observer.observe(row);
+    observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [editor, onContentHeightChange, pagePath]);
+  }, [editor, onContentHeightChange]);
 
   const handleInsertPagePath = useCallback(() => {
     const current = controller.getCurrentPagePath();
@@ -194,10 +201,10 @@ export function EditorWindow({
       aria-pressed={mode === 'selecting'}
       data-vpb-select-button=""
       className={[
-        'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors',
+        'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
         mode === 'selecting'
-          ? 'border-[#0f1419] bg-[#0f1419] text-white shadow-[0_0_0_2px_rgba(15,20,25,0.14)] hover:bg-[#272c30]'
-          : 'border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
+          ? 'bg-[#0f1419] text-white shadow-xs hover:bg-[#272c30]'
+          : 'text-[#536471] hover:bg-white/80 hover:text-[#0f1419] active:bg-white',
       ].join(' ')}
     >
       <BrandZMark size={14} />
@@ -218,10 +225,10 @@ export function EditorWindow({
       aria-pressed={areaSelectActive}
       data-vpb-area-select-button=""
       className={[
-        'flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors',
+        'flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[6px] transition-colors',
         areaSelectActive
-          ? 'border-[#0f1419] bg-[#0f1419] text-white shadow-[0_0_0_2px_rgba(15,20,25,0.14)] hover:bg-[#272c30]'
-          : 'border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
+          ? 'bg-[#0f1419] text-white shadow-xs hover:bg-[#272c30]'
+          : 'text-[#536471] hover:bg-white/80 hover:text-[#0f1419] active:bg-white',
       ].join(' ')}
     >
       <AreaSelectIcon />
@@ -248,10 +255,10 @@ export function EditorWindow({
       }
       aria-label="保存所选元素截图"
       className={[
-        'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors',
+        'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
         screenshotDisabled
-          ? 'cursor-not-allowed border-[#eff3f4] bg-[#f7f9f9] text-[#b8c4ca]'
-          : 'cursor-pointer border-[#cfd9de] bg-white text-[#0f1419] hover:border-[#b8c4ca] hover:bg-[#f7f9f9] active:bg-[#eff3f4]',
+          ? 'cursor-not-allowed text-[#b8c4ca]'
+          : 'cursor-pointer text-[#536471] hover:bg-[#eff3f4] hover:text-[#0f1419] active:bg-[#e2e8ec]',
       ].join(' ')}
     >
       <ScreenshotIcon />
@@ -260,15 +267,54 @@ export function EditorWindow({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1 items-center gap-1.5 px-2.5 py-1.5">
-        <div className="flex shrink-0 items-center gap-1">
-          {selectButton}
-          {areaSelectButton}
-          {screenshotButton}
-        </div>
+      <div
+        ref={contentRef}
+        className="vpb-editor-scroll min-h-0 overflow-y-auto px-3 pt-2 pb-1.5"
+      >
+        <EditorContent editor={editor} />
+      </div>
 
-        <div className="vpb-editor-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-1">
-          <EditorContent editor={editor} />
+      <div
+        ref={toolbarRef}
+        className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-[#eff3f4] bg-[#fafbfb]/90 px-2.5 py-1.5"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div
+            role="group"
+            aria-label="选择模式"
+            className="inline-flex shrink-0 items-center rounded-lg bg-[#eff3f4] p-[2px]"
+          >
+            {selectButton}
+            {areaSelectButton}
+          </div>
+          {screenshotButton}
+          {pagePath && (
+            <div
+              data-vpb-page-path-row=""
+              className="flex min-w-0 flex-1 items-center gap-1.5"
+            >
+              <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-[#e2e8ec]" />
+              <button
+                type="button"
+                data-vpb-page-path-button=""
+                title={pagePath}
+                aria-label={`插入当前页面路径 ${pagePath}`}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  handleInsertPagePath();
+                }}
+                className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-[3px] font-mono text-[11px] leading-none text-[#536471] transition-colors hover:bg-[#eff3f4] hover:text-[#0f1419] active:bg-[#e2e8ec]"
+              >
+                <PagePathIcon size={11} />
+                <span className="min-w-0 truncate whitespace-nowrap">{pagePath}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center">
@@ -277,40 +323,12 @@ export function EditorWindow({
             onClick={() => void handleCopy()}
             title="复制提示词（Enter 复制并关闭）"
             aria-label="复制提示词"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0f1419] text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144]"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0f1419] text-white shadow-xs transition-colors hover:bg-[#272c30] active:bg-[#3e4144]"
           >
             <CopyIcon />
           </button>
         </div>
       </div>
-
-      {pagePath && (
-        <div
-          ref={pathRowRef}
-          data-vpb-page-path-row=""
-          className="flex shrink-0 items-center border-t border-[#eff3f4] bg-[#fafbfb] px-2.5 py-1"
-        >
-          <button
-            type="button"
-            data-vpb-page-path-button=""
-            title={pagePath}
-            aria-label={`插入当前页面路径 ${pagePath}`}
-            onMouseDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              handleInsertPagePath();
-            }}
-            className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-[#cfd9de] bg-white px-2 py-[4px] font-mono text-[11px] leading-none text-[#0f1419] transition-colors hover:border-[#0f1419] hover:bg-[#f7f9f9] active:bg-[#eff3f4]"
-          >
-            <PagePathIcon size={11} />
-            <span className="min-w-0 truncate whitespace-nowrap">{pagePath}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }

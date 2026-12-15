@@ -2,17 +2,17 @@ import type { EditorWindowState } from './types';
 
 export const PRODUCT_NAME = 'bozz-selector';
 
-/** 编辑器默认尺寸（px），小巧紧凑的圆角矩形输入框 */
-export const EDITOR_DEFAULT_WIDTH = 320;
-export const EDITOR_DEFAULT_HEIGHT = 64;
+/** 编辑器默认尺寸（px）：宽敞正文输入区 + 紧凑底部工具栏 */
+export const EDITOR_DEFAULT_WIDTH = 360;
+export const EDITOR_DEFAULT_HEIGHT = 102;
 /** 固定圆角（px）：矩形外观，不随高度变化 */
 export const EDITOR_CORNER_RADIUS = 12;
 /** 折叠后的窗口高度（px，保留常量以兼容旧存储结构） */
 export const EDITOR_COLLAPSED_HEIGHT = 44;
-/** 编辑器最小高度（px，含顶部三道横杠拖动栏与较大行高余量） */
-export const EDITOR_MIN_HEIGHT = 64;
-/** 顶部拖动栏（14px）与编辑区上下安全留白总和（px），用于动态高度计算 */
-export const EDITOR_CONTENT_VERTICAL_PADDING = 28;
+/** 编辑器最小高度（px，含顶部拖动栏、正文输入区与底部工具栏） */
+export const EDITOR_MIN_HEIGHT = 102;
+/** 顶部拖动栏（14px）与外框上下边框（2px）总和（px），用于动态高度计算 */
+export const EDITOR_CONTENT_VERTICAL_PADDING = 16;
 /** 悬浮状态条高度（px） */
 export const EDITOR_STATUS_STRIP_HEIGHT = 24;
 /** 距离视口底部的默认距离（px） */
