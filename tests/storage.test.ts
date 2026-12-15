@@ -18,9 +18,13 @@ import { DEFAULT_SHORTCUT } from '../core/shortcut';
 import {
   getContentStorageKey,
   getPageKey,
+  loadClearShortcutConfig,
   loadCopyMode,
+  loadScreenshotShortcutConfig,
   loadShortcutConfig,
+  saveClearShortcutConfig,
   saveCopyMode,
+  saveScreenshotShortcutConfig,
   saveShortcutConfig,
   STORAGE_KEYS,
 } from '../core/storage';
@@ -116,6 +120,64 @@ describe('saveShortcutConfig', () => {
   it('写入异常返回 false', async () => {
     storageLocal.set.mockRejectedValue(new Error('boom'));
     await expect(saveShortcutConfig(DEFAULT_SHORTCUT)).resolves.toBe(false);
+  });
+});
+
+describe('清空与截图快捷键存储', () => {
+  const clearShortcut = {
+    code: 'KeyC',
+    ctrl: false,
+    alt: true,
+    shift: true,
+    meta: false,
+  };
+  const screenshotShortcut = {
+    code: 'KeyS',
+    ctrl: false,
+    alt: true,
+    shift: true,
+    meta: false,
+  };
+
+  it('使用独立存储键，读取合法配置', async () => {
+    storageLocal.get
+      .mockResolvedValueOnce({ [STORAGE_KEYS.clearShortcut]: clearShortcut })
+      .mockResolvedValueOnce({ [STORAGE_KEYS.screenshotShortcut]: screenshotShortcut });
+
+    await expect(loadClearShortcutConfig()).resolves.toEqual(clearShortcut);
+    await expect(loadScreenshotShortcutConfig()).resolves.toEqual(screenshotShortcut);
+    expect(storageLocal.get).toHaveBeenNthCalledWith(1, STORAGE_KEYS.clearShortcut);
+    expect(storageLocal.get).toHaveBeenNthCalledWith(2, STORAGE_KEYS.screenshotShortcut);
+  });
+
+  it('缺失或非法时返回 null', async () => {
+    storageLocal.get.mockResolvedValue({});
+    await expect(loadClearShortcutConfig()).resolves.toBeNull();
+    await expect(loadScreenshotShortcutConfig()).resolves.toBeNull();
+  });
+
+  it('写入独立存储键并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveClearShortcutConfig(clearShortcut)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenLastCalledWith({
+      [STORAGE_KEYS.clearShortcut]: clearShortcut,
+    });
+    await expect(saveScreenshotShortcutConfig(screenshotShortcut)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenLastCalledWith({
+      [STORAGE_KEYS.screenshotShortcut]: screenshotShortcut,
+    });
+  });
+
+  it('非法配置不写入并返回 false', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+    await expect(saveClearShortcutConfig({ ...clearShortcut, code: 'Escape' })).resolves.toBe(
+      false,
+    );
+    await expect(
+      saveScreenshotShortcutConfig({ ...screenshotShortcut, alt: false, ctrl: false, shift: false }),
+    ).resolves.toBe(false);
+    expect(storageLocal.set).not.toHaveBeenCalled();
   });
 });
 

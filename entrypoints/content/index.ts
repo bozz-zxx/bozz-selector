@@ -2,8 +2,19 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
 import { normalizeCopyMode } from '../../core/copy-mode';
-import { DEFAULT_SHORTCUT, normalizeShortcut } from '../../core/shortcut';
-import { loadCopyMode, loadShortcutConfig, STORAGE_KEYS } from '../../core/storage';
+import {
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
+  DEFAULT_SHORTCUT,
+  normalizeShortcut,
+} from '../../core/shortcut';
+import {
+  loadClearShortcutConfig,
+  loadCopyMode,
+  loadScreenshotShortcutConfig,
+  loadShortcutConfig,
+  STORAGE_KEYS,
+} from '../../core/storage';
 import type { CommandMessage, CommandResponse } from '../../core/types';
 import { AppController } from './app-controller';
 import { mountEditor } from './editor/mount';
@@ -16,9 +27,18 @@ export default defineContentScript({
 
   async main(ctx) {
     // 先读取快捷键与复制模式配置再创建控制器，避免页面加载初期仍使用旧默认值
-    const shortcut = (await loadShortcutConfig()) ?? DEFAULT_SHORTCUT;
-    const copyMode = await loadCopyMode();
-    const controller = new AppController({ shortcut, copyMode });
+    const [shortcut, clearShortcut, screenshotShortcut, copyMode] = await Promise.all([
+      loadShortcutConfig(),
+      loadClearShortcutConfig(),
+      loadScreenshotShortcutConfig(),
+      loadCopyMode(),
+    ]);
+    const controller = new AppController({
+      shortcut: shortcut ?? DEFAULT_SHORTCUT,
+      clearShortcut: clearShortcut ?? DEFAULT_CLEAR_SHORTCUT,
+      screenshotShortcut: screenshotShortcut ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      copyMode,
+    });
 
     // 设置页保存后，已打开的页面通过 storage 变化立即换用新快捷键 / 复制模式
     const handleStorageChange = (
@@ -28,7 +48,19 @@ export default defineContentScript({
       if (areaName !== 'local') return;
       const shortcutChange = changes[STORAGE_KEYS.shortcut];
       if (shortcutChange) {
-        controller.setShortcut(normalizeShortcut(shortcutChange.newValue));
+        controller.setShortcut(normalizeShortcut(shortcutChange.newValue, DEFAULT_SHORTCUT));
+      }
+      const clearShortcutChange = changes[STORAGE_KEYS.clearShortcut];
+      if (clearShortcutChange) {
+        controller.setClearShortcut(
+          normalizeShortcut(clearShortcutChange.newValue, DEFAULT_CLEAR_SHORTCUT),
+        );
+      }
+      const screenshotShortcutChange = changes[STORAGE_KEYS.screenshotShortcut];
+      if (screenshotShortcutChange) {
+        controller.setScreenshotShortcut(
+          normalizeShortcut(screenshotShortcutChange.newValue, DEFAULT_SCREENSHOT_SHORTCUT),
+        );
       }
       const copyModeChange = changes[STORAGE_KEYS.copyMode];
       if (copyModeChange) {

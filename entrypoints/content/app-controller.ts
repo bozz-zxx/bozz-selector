@@ -4,7 +4,13 @@ import { copyTextToClipboard } from '../../core/clipboard';
 import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
 import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/prompt-builder';
-import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
+import {
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
+  DEFAULT_SHORTCUT,
+  matchesShortcut,
+  normalizeShortcut,
+} from '../../core/shortcut';
 import type {
   AppMode,
   CommandResponse,
@@ -79,6 +85,10 @@ export interface AppControllerOptions {
   selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
+  /** 清空输入框的快捷键，缺省使用 Alt + Shift + C */
+  clearShortcut?: ShortcutConfig;
+  /** 保存上一个选中元素截图的快捷键，缺省使用 Alt + Shift + S */
+  screenshotShortcut?: ShortcutConfig;
   /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
   /** 剪贴板写入实现，便于单元测试注入 */
@@ -121,6 +131,8 @@ export class AppController {
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
+  private clearShortcut: ShortcutConfig;
+  private screenshotShortcut: ShortcutConfig;
   private copyMode: CopyMode = DEFAULT_COPY_MODE;
   private readonly picker: PickerLike;
   private readonly selectedOverlay: SelectedOverlayLike;
@@ -137,7 +149,15 @@ export class AppController {
   private caretGuardEditor: Editor | null = null;
 
   constructor(options: AppControllerOptions = {}) {
-    this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
+    this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT, DEFAULT_SHORTCUT);
+    this.clearShortcut = normalizeShortcut(
+      options.clearShortcut ?? DEFAULT_CLEAR_SHORTCUT,
+      DEFAULT_CLEAR_SHORTCUT,
+    );
+    this.screenshotShortcut = normalizeShortcut(
+      options.screenshotShortcut ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      DEFAULT_SCREENSHOT_SHORTCUT,
+    );
     this.copyMode = normalizeCopyMode(options.copyMode);
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
@@ -195,7 +215,17 @@ export class AppController {
 
   /** 更新快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
   setShortcut(shortcut: ShortcutConfig): void {
-    this.shortcut = normalizeShortcut(shortcut);
+    this.shortcut = normalizeShortcut(shortcut, DEFAULT_SHORTCUT);
+  }
+
+  /** 更新清空输入框快捷键配置 */
+  setClearShortcut(shortcut: ShortcutConfig): void {
+    this.clearShortcut = normalizeShortcut(shortcut, DEFAULT_CLEAR_SHORTCUT);
+  }
+
+  /** 更新保存元素截图快捷键配置 */
+  setScreenshotShortcut(shortcut: ShortcutConfig): void {
+    this.screenshotShortcut = normalizeShortcut(shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
   }
 
   /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
@@ -862,23 +892,40 @@ export class AppController {
     }
 
     // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
-    if (!matchesShortcut(event, this.shortcut)) return;
+    if (matchesShortcut(event, this.shortcut)) {
+      // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
+      // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
+      // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
+      this.consumeShortcutEvent(event);
+      if (this.modeValue === 'hidden') {
+        // 编辑器关闭时直接打开并进入选择模式
+        this.startPicking();
+      } else {
+        // editing <-> selecting
+        this.togglePicking();
+      }
+      return;
+    }
 
-    // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
-    // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
-    // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
+    if (matchesShortcut(event, this.screenshotShortcut)) {
+      this.consumeShortcutEvent(event);
+      void this.captureScreenshotForLastSelected();
+      return;
+    }
+
+    if (matchesShortcut(event, this.clearShortcut)) {
+      // 编辑器未打开时不拦截清空快捷键，避免影响页面自身操作
+      if (this.modeValue === 'hidden') return;
+      this.consumeShortcutEvent(event);
+      this.clear();
+    }
+  };
+
+  private consumeShortcutEvent(event: KeyboardEvent): void {
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-
-    if (this.modeValue === 'hidden') {
-      // 编辑器关闭时直接打开并进入选择模式
-      this.startPicking();
-    } else {
-      // editing <-> selecting
-      this.togglePicking();
-    }
-  };
+  }
 
   private emit(): void {
     for (const listener of this.listeners) {

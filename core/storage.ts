@@ -9,6 +9,10 @@ export const STORAGE_KEYS = {
   windowState: 'vpb:window-state:v6',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
+  // v1：全局的清空输入框快捷键配置
+  clearShortcut: 'vpb:shortcut:clear:v1',
+  // v1：全局的保存元素截图快捷键配置
+  screenshotShortcut: 'vpb:shortcut:screenshot:v1',
   // v1：全局复制模式（内部值保留 normal / compact，normal 对外展示为「详细模式」）
   copyMode: 'vpb:copy-mode:v1',
   contentPrefix: 'vpb:content:',
@@ -93,10 +97,8 @@ export async function saveWindowState(state: EditorWindowState): Promise<void> {
   }
 }
 
-/** 读取快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
-export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
+async function loadShortcutByKey(key: string): Promise<ShortcutConfig | null> {
   try {
-    const key = STORAGE_KEYS.shortcut;
     const result = await browser.storage.local.get(key);
     const stored = result?.[key];
     if (!isShortcutConfig(stored)) return null;
@@ -112,12 +114,11 @@ export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
   }
 }
 
-/** 保存快捷键配置；返回是否成功，供设置页展示保存反馈 */
-export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+async function saveShortcutByKey(key: string, config: ShortcutConfig): Promise<boolean> {
   try {
     if (!isShortcutConfig(config)) return false;
     await browser.storage.local.set({
-      [STORAGE_KEYS.shortcut]: {
+      [key]: {
         code: config.code,
         ctrl: config.ctrl,
         alt: config.alt,
@@ -129,6 +130,36 @@ export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolea
   } catch {
     return false;
   }
+}
+
+/** 读取元素选择快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
+export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutByKey(STORAGE_KEYS.shortcut);
+}
+
+/** 保存元素选择快捷键配置；返回是否成功，供设置页展示保存反馈 */
+export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutByKey(STORAGE_KEYS.shortcut, config);
+}
+
+/** 读取清空输入框快捷键配置；缺失或非法时返回 null */
+export async function loadClearShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutByKey(STORAGE_KEYS.clearShortcut);
+}
+
+/** 保存清空输入框快捷键配置 */
+export async function saveClearShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutByKey(STORAGE_KEYS.clearShortcut, config);
+}
+
+/** 读取保存元素截图快捷键配置；缺失或非法时返回 null */
+export async function loadScreenshotShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutByKey(STORAGE_KEYS.screenshotShortcut);
+}
+
+/** 保存保存元素截图快捷键配置 */
+export async function saveScreenshotShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutByKey(STORAGE_KEYS.screenshotShortcut, config);
 }
 
 /** 读取复制模式；缺失或非法时回退默认的简洁模式，已保存的 normal 保持不变 */

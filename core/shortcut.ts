@@ -9,6 +9,24 @@ export const DEFAULT_SHORTCUT: ShortcutConfig = {
   meta: false,
 };
 
+/** 默认清空输入框快捷键：Alt + Shift + C */
+export const DEFAULT_CLEAR_SHORTCUT: ShortcutConfig = {
+  code: 'KeyC',
+  ctrl: false,
+  alt: true,
+  shift: true,
+  meta: false,
+};
+
+/** 默认保存上一个选中元素截图快捷键：Alt + Shift + S */
+export const DEFAULT_SCREENSHOT_SHORTCUT: ShortcutConfig = {
+  code: 'KeyS',
+  ctrl: false,
+  alt: true,
+  shift: true,
+  meta: false,
+};
+
 /** 允许录制的按键：字母、数字与 F1–F12 */
 const SUPPORTED_CODE_PATTERN = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2]))$/;
 
@@ -104,9 +122,12 @@ export function isShortcutConfig(value: unknown): value is ShortcutConfig {
   );
 }
 
-/** 把任意存储值收敛为合法配置；非法/缺失时回退默认快捷键 */
-export function normalizeShortcut(value: unknown): ShortcutConfig {
-  if (!isShortcutConfig(value)) return { ...DEFAULT_SHORTCUT };
+/** 把任意存储值收敛为合法配置；非法/缺失时回退指定的默认快捷键 */
+export function normalizeShortcut(
+  value: unknown,
+  fallback: ShortcutConfig = DEFAULT_SHORTCUT,
+): ShortcutConfig {
+  if (!isShortcutConfig(value)) return { ...fallback };
   return {
     code: value.code,
     ctrl: value.ctrl,

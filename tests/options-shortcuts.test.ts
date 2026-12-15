@@ -1,0 +1,184 @@
+import React from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('wxt/browser', () => ({
+  browser: {
+    runtime: {
+      getManifest: vi.fn(() => ({ version: '0.1.0' })),
+    },
+    storage: {
+      local: {
+        get: vi.fn(),
+        set: vi.fn(),
+        remove: vi.fn(),
+      },
+    },
+  },
+}));
+
+import { browser } from 'wxt/browser';
+import { DEFAULT_CLEAR_SHORTCUT, DEFAULT_SHORTCUT } from '../core/shortcut';
+import { STORAGE_KEYS } from '../core/storage';
+import { App } from '../entrypoints/options/App';
+
+const storageLocal = browser.storage.local as unknown as {
+  get: ReturnType<typeof vi.fn>;
+  set: ReturnType<typeof vi.fn>;
+};
+
+async function flush(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function renderApp(): Promise<{
+  container: HTMLDivElement;
+  root: ReturnType<typeof createRoot>;
+}> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(React.createElement(App));
+  });
+  await flush();
+  return { container, root };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  storageLocal.get.mockResolvedValue({});
+  storageLocal.set.mockResolvedValue(undefined);
+  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('设置页快捷键配置', () => {
+  it('展示选择元素、清空输入框、保存元素截图三个快捷键及默认值', async () => {
+    const { container, root } = await renderApp();
+    const pick = container.querySelector<HTMLElement>('[data-shortcut-action="pick"]');
+    const clear = container.querySelector<HTMLElement>('[data-shortcut-action="clear"]');
+    const screenshot = container.querySelector<HTMLElement>('[data-shortcut-action="screenshot"]');
+
+    expect(pick).not.toBeNull();
+    expect(clear).not.toBeNull();
+    expect(screenshot).not.toBeNull();
+    expect(clear?.textContent).toContain('清空输入框');
+    expect(clear?.textContent).toContain('Alt + Shift + C');
+    expect(screenshot?.textContent).toContain('保存上一个选中元素截图');
+    expect(screenshot?.textContent).toContain('Alt + Shift + S');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('录制保存元素截图快捷键后写入独立存储键', async () => {
+    const { container, root } = await renderApp();
+    const screenshotCard = container.querySelector<HTMLElement>(
+      '[data-shortcut-action="screenshot"]',
+    );
+    const recordButton = screenshotCard?.querySelector<HTMLButtonElement>('button');
+    await act(async () => {
+      recordButton?.click();
+    });
+
+    const candidate = {
+      code: 'KeyK',
+      ctrl: true,
+      alt: true,
+      shift: false,
+      meta: false,
+    };
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyK',
+          key: 'k',
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await flush();
+
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.screenshotShortcut]: candidate,
+    });
+    expect(storageLocal.set).not.toHaveBeenCalledWith({
+      [STORAGE_KEYS.shortcut]: candidate,
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('拒绝与已有功能重复的快捷键组合', async () => {
+    const { container, root } = await renderApp();
+    const clearCard = container.querySelector<HTMLElement>('[data-shortcut-action="clear"]');
+    const recordButton = clearCard?.querySelector<HTMLButtonElement>('button');
+    await act(async () => {
+      recordButton?.click();
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: DEFAULT_SHORTCUT.code,
+          key: 'X',
+          altKey: DEFAULT_SHORTCUT.alt,
+          shiftKey: DEFAULT_SHORTCUT.shift,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await flush();
+
+    expect(storageLocal.set).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      '选择页面元素',
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('恢复默认只写入对应功能的默认快捷键', async () => {
+    storageLocal.get.mockImplementation(async (key: string) => {
+      if (key === STORAGE_KEYS.clearShortcut) {
+        return {
+          [key]: { code: 'KeyK', ctrl: true, alt: true, shift: false, meta: false },
+        };
+      }
+      return {};
+    });
+    const { container, root } = await renderApp();
+    const clearCard = container.querySelector<HTMLElement>('[data-shortcut-action="clear"]');
+    const buttons = Array.from(clearCard?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+    const resetButton = buttons[1];
+    await act(async () => {
+      resetButton?.click();
+    });
+    await flush();
+
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.clearShortcut]: DEFAULT_CLEAR_SHORTCUT,
+    });
+    expect(storageLocal.set).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+});

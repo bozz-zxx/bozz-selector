@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
   getShortcutParts,
@@ -123,6 +125,15 @@ describe('normalizeShortcut', () => {
     expect(normalizeShortcut(null)).toEqual(DEFAULT_SHORTCUT);
   });
 
+  it('支持传入自定义回退默认值', () => {
+    expect(normalizeShortcut({ code: 'Escape' }, DEFAULT_CLEAR_SHORTCUT)).toEqual(
+      DEFAULT_CLEAR_SHORTCUT,
+    );
+    expect(normalizeShortcut(null, DEFAULT_SCREENSHOT_SHORTCUT)).toEqual(
+      DEFAULT_SCREENSHOT_SHORTCUT,
+    );
+  });
+
   it('合法值只保留已知字段', () => {
     const normalized = normalizeShortcut({ ...DEFAULT_SHORTCUT, extra: true });
     expect(normalized).toEqual(DEFAULT_SHORTCUT);
@@ -183,6 +194,34 @@ describe('formatShortcut', () => {
     });
     expect(getShortcutParts(full)).toEqual(['Ctrl', 'Alt', 'Shift', 'Meta', 'K']);
     expect(formatShortcut(full)).toBe('Ctrl + Alt + Shift + Meta + K');
+  });
+});
+
+describe('新增快捷键默认值', () => {
+  it('清空输入框默认为 Alt + Shift + C，截图默认为 Alt + Shift + S', () => {
+    expect(DEFAULT_CLEAR_SHORTCUT).toEqual({
+      code: 'KeyC',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+    expect(DEFAULT_SCREENSHOT_SHORTCUT).toEqual({
+      code: 'KeyS',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+  });
+
+  it('三个默认快捷键互不冲突且均非浏览器保留或常用编辑组合', () => {
+    const defaults = [DEFAULT_SHORTCUT, DEFAULT_CLEAR_SHORTCUT, DEFAULT_SCREENSHOT_SHORTCUT];
+    expect(new Set(defaults.map((item) => JSON.stringify(item))).size).toBe(3);
+    for (const item of defaults) {
+      expect(isReservedShortcut(item)).toBe(false);
+      expect(isCommonEditingShortcut(item)).toBe(false);
+    }
   });
 });
 
