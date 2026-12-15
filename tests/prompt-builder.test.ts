@@ -59,7 +59,18 @@ describe('formatElementSnapshot', () => {
     const text = formatElementSnapshot(makeSnapshot({ text: '', html: '' }), 2);
     expect(text).toContain('【元素 2】');
     expect(text).toContain('文本：（无文本）');
-    expect(text).toContain('HTML：\n（无内容）');
+    expect(text).toContain('HTML：（无内容）');
+  });
+
+  it('显式详细模式（normal）输出多行结构并保留单行 CSS', () => {
+    const text = formatElementSnapshot(
+      makeSnapshot({ cssStyles: 'button#login { color: red; }' }),
+      1,
+      'normal',
+    );
+    expect(text).toContain('【元素 1】\n标签：button');
+    expect(text).toContain('HTML：\n<button id="login">登录</button>');
+    expect(text).toContain('CSS：button#login { color: red; }');
   });
 
   it('历史快照中的 CSS 字段与 HTML 样式不会泄漏', () => {
@@ -137,7 +148,7 @@ describe('buildPromptText', () => {
     expect(text.indexOf('【元素 2】')).toBeLessThan(text.indexOf('标签：button'));
   });
 
-  it('忽略空段落，保留文字顺序', () => {
+  it('忽略空段落，保留文字顺序；默认简洁模式压缩空行', () => {
     const doc: JSONContent = {
       type: 'doc',
       content: [
@@ -146,7 +157,8 @@ describe('buildPromptText', () => {
         paragraph(textNode('第二段')),
       ],
     };
-    expect(buildPromptText(doc)).toBe('第一段\n\n第二段');
+    expect(buildPromptText(doc)).toBe('第一段\n第二段');
+    expect(buildPromptText(doc, 'normal')).toBe('第一段\n\n第二段');
   });
 
   it('hardBreak 转换为换行', () => {
@@ -242,20 +254,28 @@ describe('buildPromptText', () => {
 });
 
 describe('buildCopyText', () => {
-  it('在提示词最前面加页面路径，并与原内容空一行', () => {
+  it('详细模式在提示词最前面加页面路径，并与原内容空一行', () => {
     const prompt = '【元素 1】\n标签：button\n\n请把按钮改成红色。';
-    expect(buildCopyText(prompt, '/products/list?page=2')).toBe(
+    expect(buildCopyText(prompt, '/products/list?page=2', 'normal')).toBe(
       `页面路径: /products/list?page=2\n\n${prompt}`,
+    );
+  });
+
+  it('默认简洁模式在提示词最前面加页面路径且压缩空行', () => {
+    const prompt = '【元素 1】标签：button 文本：登录\nHTML：<button>登录</button>\n\n请把按钮改成红色。';
+    expect(buildCopyText(prompt, '/products/list?page=2')).toBe(
+      '页面路径: /products/list?page=2\n【元素 1】标签：button 文本：登录\nHTML：<button>登录</button>\n请把按钮改成红色。',
     );
   });
 
   it('页面路径位于复制内容开头', () => {
     const text = buildCopyText('原文提示词', '/login');
-    expect(text.startsWith('页面路径: /login\n\n')).toBe(true);
+    expect(text.startsWith('页面路径: /login\n')).toBe(true);
+    expect(text.startsWith('页面路径: /login\n\n')).toBe(false);
     expect(text.endsWith('原文提示词')).toBe(true);
   });
 
-  it('关闭自动路径开关后不再开头附带页面路径（普通/简洁模式）', () => {
+  it('关闭自动路径开关后不再开头附带页面路径（详细/简洁模式）', () => {
     expect(
       buildCopyText('原文提示词', '/login', 'normal', { includePagePath: false }),
     ).toBe('原文提示词');

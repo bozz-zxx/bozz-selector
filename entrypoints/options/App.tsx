@@ -30,8 +30,7 @@ const COPY_MODE_OPTIONS: Array<{
 }> = [
   {
     value: 'normal',
-    title: '普通模式',
-    hint: '默认',
+    title: '详细模式',
     description:
       '页面路径 + 完整多层 HTML（保持默认层级截断）+ 单行紧凑 CSS，适合精确排查和修改样式。',
     features: ['含路径', '默认 HTML', '紧凑 CSS'],
@@ -39,7 +38,7 @@ const COPY_MODE_OPTIONS: Array<{
   {
     value: 'compact',
     title: '简洁模式',
-    hint: '推荐',
+    hint: '默认',
     description:
       '页面路径 + 仅保留一层闭合 HTML（深层用 … 省略）+ 去除 CSS 与空行，更省 Token。',
     features: ['去除 CSS', '仅保留一层子元素', '省 Token'],
@@ -589,7 +588,7 @@ export function App() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
-                普通 {examples.normal.charCount} 字符
+                详细 {examples.normal.charCount} 字符
               </span>
               <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
                 简洁 {examples.compact.charCount} 字符
@@ -604,7 +603,7 @@ export function App() {
             {(['normal', 'compact'] as const).map((mode) => {
               const example = examples[mode];
               const active = copyMode === mode;
-              const title = mode === 'normal' ? '普通模式复制示例' : '简洁模式复制示例';
+              const title = mode === 'normal' ? '详细模式复制示例' : '简洁模式复制示例';
               return (
                 <article
                   key={mode}

@@ -100,7 +100,7 @@ beforeEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('普通模式：路径 + 默认截断 HTML + 紧凑 CSS', () => {
+describe('详细模式（normal）：路径 + 默认截断 HTML + 紧凑 CSS', () => {
   it('提取关键有效 CSS，输出单行紧凑规则且过滤默认值与换行', () => {
     const root = document.createElement('div');
     root.id = 'panel';
@@ -213,7 +213,7 @@ describe('普通模式：路径 + 默认截断 HTML + 紧凑 CSS', () => {
     expect(extractKeyStyles(hiddenDiv)).toContain('display: none;');
   });
 
-  it('普通模式输出页面路径 + 默认截断 HTML + 单行 CSS', () => {
+  it('详细模式输出页面路径 + 默认截断 HTML + 单行 CSS', () => {
     const root = makeDeepElement();
     const snapshot = snapshotFromElement(root);
     const doc: JSONContent = {
@@ -246,7 +246,7 @@ describe('普通模式：路径 + 默认截断 HTML + 紧凑 CSS', () => {
     expect(css).not.toMatch(/\s{2,}/);
   });
 
-  it('普通模式 HTML 层级截断保持原有默认规则（最大 6 层并提示截断）', () => {
+  it('详细模式 HTML 层级截断保持原有默认规则（最大 6 层并提示截断）', () => {
     const root = document.createElement('div');
     root.id = 'deep-root';
     root.setAttribute('style', 'padding: 8px');
@@ -462,7 +462,7 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
     expect(ampCompact).not.toMatch(/&(?!amp;|lt;|gt;|quot;|#)/);
   });
 
-  it('简洁模式输出字符数明显小于普通模式', () => {
+  it('简洁模式输出字符数明显小于详细模式', () => {
     const root = makeDeepElement();
     // 增加更多深层内容，确保两种模式差异明显
     const deep = root.querySelector('.c')!;
@@ -729,9 +729,53 @@ describe('compactifyHtml 基础安全性', () => {
     expect(compact).not.toContain('<div><span');
   });
 
-  it('普通模式使用的 extractElementHtml 仍保持原有默认截断结构', () => {
+  it('详细模式使用的 extractElementHtml 仍保持原有默认截断结构', () => {
     const element = document.createElement('div');
     element.innerHTML = '<span>hello</span>';
     expect(extractElementHtml(element)).toBe('<div><span>hello</span></div>');
+  });
+});
+
+describe('默认复制模式为简洁模式', () => {
+  it('buildPromptText / buildCopyText / formatElementSnapshot 缺省模式都走简洁输出', () => {
+    const snapshot: ElementSnapshot = {
+      id: 'default-compact',
+      tagName: 'div',
+      elementId: 'card',
+      text: '卡片文本',
+      html: '<div id="card" class="card" style="color: red"><div><span>深层文本</span></div></div>',
+      compactHtml: '<div id="card"><div>…</div></div>',
+      cssStyles: 'div#card { display: flex; color: red; }',
+      pageUrl: 'https://example.com/card',
+      pageTitle: '卡片',
+      timestamp: 1,
+    };
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            elementNode(snapshot),
+            { type: 'text', text: '\n\n改一下样式' },
+          ],
+        },
+      ],
+    };
+
+    const prompt = buildPromptText(doc);
+    expect(prompt).toBe(
+      '【元素 1】标签：div 文本：卡片文本\nHTML：<div id="card"><div>…</div></div>\n改一下样式',
+    );
+    expect(prompt).not.toContain('CSS：');
+
+    const copyText = buildCopyText(prompt, '/card');
+    expect(copyText).toBe(`页面路径: /card\n${prompt}`);
+    expect(copyText).not.toContain('\n\n');
+
+    const formatted = formatElementSnapshot(snapshot, 1);
+    expect(formatted).toContain('【元素 1】标签：div 文本：卡片文本');
+    expect(formatted).toContain('HTML：<div id="card"><div>…</div></div>');
+    expect(formatted).not.toContain('CSS：');
   });
 });

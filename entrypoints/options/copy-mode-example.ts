@@ -54,7 +54,7 @@ export interface CopyModeExample {
 export interface CopyModeExamples {
   normal: CopyModeExample;
   compact: CopyModeExample;
-  /** 简洁模式相对普通模式节省的字符比例（四舍五入百分比） */
+  /** 简洁模式相对详细模式节省的字符比例（四舍五入百分比） */
   savedPercent: number;
 }
 
@@ -67,7 +67,7 @@ export function buildCopyModeExampleText(
   return buildCopyText(buildPromptText(doc, mode), pagePath, mode);
 }
 
-/** 生成普通模式与简洁模式的完整示例对比数据 */
+/** 生成详细模式与简洁模式的完整示例对比数据 */
 export function buildCopyModeExamples(): CopyModeExamples {
   const normalText = buildCopyModeExampleText('normal');
   const compactText = buildCopyModeExampleText('compact');

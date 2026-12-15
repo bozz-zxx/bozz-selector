@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 import { MAX_PROMPT_LENGTH, ZERO_WIDTH_SPACE } from './constants';
+import { DEFAULT_COPY_MODE } from './copy-mode';
 import { compactifyHtml } from './html-compactor';
 import { sanitizeHtml } from './html-sanitizer';
 import { normalizeCssText } from './style-extractor';
@@ -41,7 +42,7 @@ function readPagePath(node: JSONContent): string | null {
  */
 export function buildPromptText(
   doc: JSONContent | null | undefined,
-  mode: CopyMode = 'normal',
+  mode: CopyMode = DEFAULT_COPY_MODE,
 ): string {
   if (!doc || !Array.isArray(doc.content)) return '';
 
@@ -143,7 +144,7 @@ export function buildPromptText(
 /**
  * 在提示词最前面加上当前页面路径，
  * 让接收提示词的 AI 知道元素位于哪个页面。
- * 普通模式保持空行分隔；简洁模式压缩为单行分隔且去除空行。
+ * 详细模式保持空行分隔；简洁模式压缩为单行分隔且去除空行。
  */
 export interface CopyTextOptions {
   /** 是否自动在开头附加页面路径；输入框内已手动插入路径标签时由调用方关闭，避免重复 */
@@ -153,7 +154,7 @@ export interface CopyTextOptions {
 export function buildCopyText(
   promptText: string,
   pagePath: string,
-  mode: CopyMode = 'normal',
+  mode: CopyMode = DEFAULT_COPY_MODE,
   options: CopyTextOptions = {},
 ): string {
   if (options.includePagePath === false) {
@@ -173,7 +174,7 @@ export function extractNodeText(node: JSONContent): string {
   return node.content.map((child) => extractNodeText(child)).join('');
 }
 
-/** 普通模式导出：标签、文本、默认截断 HTML 与单行紧凑 CSS */
+/** 详细模式导出：标签、文本、默认截断 HTML 与单行紧凑 CSS */
 export function formatElementSnapshot(snapshot: ElementSnapshot, index: number): string;
 /** 简洁模式导出：保留下标/文本与一层裁剪后的紧凑 HTML，不含 CSS */
 export function formatElementSnapshot(
@@ -184,7 +185,7 @@ export function formatElementSnapshot(
 export function formatElementSnapshot(
   snapshot: ElementSnapshot,
   index: number,
-  mode: CopyMode = 'normal',
+  mode: CopyMode = DEFAULT_COPY_MODE,
 ): string {
   const tag = snapshot.tagName || '未知';
   if (mode === 'compact') {

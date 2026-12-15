@@ -73,7 +73,7 @@ export interface AppControllerOptions {
   selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
-  /** 复制模式，缺省使用普通模式 */
+  /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
   /** 剪贴板写入实现，便于单元测试注入 */
   copyText?: (text: string) => Promise<boolean>;

@@ -9,7 +9,7 @@ export const STORAGE_KEYS = {
   windowState: 'vpb:window-state:v6',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
-  // v1：全局复制模式（normal / compact）
+  // v1：全局复制模式（内部值保留 normal / compact，normal 对外展示为「详细模式」）
   copyMode: 'vpb:copy-mode:v1',
   contentPrefix: 'vpb:content:',
 } as const;
@@ -131,7 +131,7 @@ export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolea
   }
 }
 
-/** 读取复制模式；缺失或非法时回退普通模式（兼容老用户） */
+/** 读取复制模式；缺失或非法时回退默认的简洁模式，已保存的 normal 保持不变 */
 export async function loadCopyMode(): Promise<CopyMode> {
   try {
     const key = STORAGE_KEYS.copyMode;
@@ -142,7 +142,7 @@ export async function loadCopyMode(): Promise<CopyMode> {
   }
 }
 
-/** 保存复制模式；仅接受 normal / compact，返回是否成功 */
+/** 保存复制模式；仅接受 normal / compact（界面分别展示为详细 / 简洁），返回是否成功 */
 export async function saveCopyMode(mode: CopyMode): Promise<boolean> {
   try {
     if (!isCopyMode(mode)) return false;

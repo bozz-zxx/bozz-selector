@@ -800,7 +800,8 @@ describe('AppController 复制与扩展指令', () => {
       expect(result.ok).toBe(true);
       expect(copyText).toHaveBeenCalledTimes(1);
       const copied = (copyText.mock.calls[0] as unknown as [string])[0];
-      expect(copied.startsWith('页面路径: /checkout?step=2\n\n')).toBe(true);
+      expect(copied.startsWith('页面路径: /checkout?step=2\n【元素 1】')).toBe(true);
+      expect(copied).not.toContain('\n\n');
       expect(copied).toContain('【元素 1】');
       expect(copied).toContain('把按钮改为圆角');
       expect(copied).not.toContain(ZERO_WIDTH_SPACE);
@@ -898,7 +899,7 @@ describe('AppController 复制与扩展指令', () => {
       expect(prepared).toMatchObject({
         ok: true,
         mode: 'selecting',
-        copyText: '页面路径: /dashboard?v=2\n\n优化导航栏样式',
+        copyText: '页面路径: /dashboard?v=2\n优化导航栏样式',
         charCount: 7,
       });
       expect(commands.clearContent).not.toHaveBeenCalled();
@@ -1065,10 +1066,11 @@ describe('页面路径标签与复制去重', () => {
     } as JSONContent;
   }
 
-  it('已手动插入路径标签时，普通模式不再自动附带开头路径行且只出现一次', () => {
+  it('已手动插入路径标签时，详细模式不再自动附带开头路径行且只出现一次', () => {
     const controller = new AppController({
       picker: createPickerStub(),
       getPagePath: () => '/orders?tab=1',
+      copyMode: 'normal',
     });
     const { editor } = createEditorStub(createPathTagDoc());
     try {
@@ -1166,10 +1168,36 @@ describe('复制模式切换', () => {
     });
   }
 
-  it('默认使用普通模式，输出 CSS 与默认层级 HTML', () => {
+  it('默认使用简洁模式，输出一层闭合 HTML 且不含 CSS', () => {
     const controller = new AppController({
       picker: createPickerStub(),
       getPagePath: () => '/card',
+    });
+    const { editor } = createModeEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+
+      expect(controller.getCopyMode()).toBe('compact');
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.copyText.startsWith('页面路径: /card\n【元素 1】')).toBe(true);
+      expect(prepared.copyText).not.toContain('\n\n');
+      expect(prepared.copyText).toContain('HTML：<div id="card"><div>…</div></div>');
+      expect(prepared.copyText).not.toContain('CSS：');
+      expect(prepared.copyText).not.toContain('style=');
+      expect(prepared.copyText).not.toContain('class=');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('已保存的详细模式（normal）构造后仍输出 CSS 与默认层级 HTML', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/card',
+      copyMode: 'normal',
     });
     const { editor } = createModeEditorStub();
     try {
@@ -1252,7 +1280,7 @@ describe('复制模式切换', () => {
       }
 
       controller.setCopyMode('unknown' as never);
-      expect(controller.getCopyMode()).toBe('normal');
+      expect(controller.getCopyMode()).toBe('compact');
     } finally {
       controller.destroy();
     }

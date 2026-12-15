@@ -51,7 +51,7 @@ afterEach(() => {
 });
 
 describe('设置页复制模式选择', () => {
-  it('默认选中普通模式并展示两种模式的差异说明', async () => {
+  it('默认选中简洁模式并展示详细/简洁两种模式的差异说明', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -63,13 +63,15 @@ describe('设置页复制模式选择', () => {
 
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     expect(radios).toHaveLength(2);
-    expect(radios[0]?.textContent).toContain('普通模式');
-    expect(radios[0]?.textContent).toContain('默认');
-    expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(radios[0]?.textContent).toContain('详细模式');
+    expect(radios[0]?.getAttribute('aria-checked')).toBe('false');
     expect(radios[1]?.textContent).toContain('简洁模式');
-    expect(radios[1]?.getAttribute('aria-checked')).toBe('false');
+    expect(radios[1]?.textContent).toContain('默认');
+    expect(radios[1]?.getAttribute('aria-checked')).toBe('true');
 
     const fullText = container.textContent ?? '';
+    expect(fullText).toContain('详细模式');
+    expect(fullText).not.toContain('普通模式');
     expect(fullText).toContain('页面路径');
     expect(fullText).toContain('紧凑 CSS');
     expect(fullText).toContain('去除 CSS');
@@ -84,7 +86,7 @@ describe('设置页复制模式选择', () => {
     });
   });
 
-  it('切换到简洁模式后立即写入存储并更新选中状态与提示', async () => {
+  it('从默认简洁模式切换到详细模式后立即写入内部值 normal 并更新选中状态与提示', async () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
@@ -96,20 +98,20 @@ describe('设置页复制模式选择', () => {
 
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     await act(async () => {
-      radios[1]?.click();
+      radios[0]?.click();
     });
     await flush();
 
-    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'compact' });
+    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'normal' });
     const updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    expect(updated[0]?.getAttribute('aria-checked')).toBe('false');
-    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain('简洁模式');
+    expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(updated[1]?.getAttribute('aria-checked')).toBe('false');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain('详细模式');
 
     // 再次点击当前已选模式不会重复写入
     storageLocal.set.mockClear();
     await act(async () => {
-      updated[1]?.click();
+      updated[0]?.click();
     });
     expect(storageLocal.set).not.toHaveBeenCalled();
 
@@ -140,6 +142,28 @@ describe('设置页复制模式选择', () => {
     });
   });
 
+  it('启动时恢复已保存的详细模式（内部值 normal）', async () => {
+    storageLocal.get.mockImplementation(async (key: string) =>
+      key === STORAGE_KEYS.copyMode ? { [key]: 'normal' } : {},
+    );
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(App));
+    });
+    await flush();
+
+    const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(radios[1]?.getAttribute('aria-checked')).toBe('false');
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it('保存失败时保持原模式并提示错误', async () => {
     storageLocal.set.mockRejectedValueOnce(new Error('quota'));
     const container = document.createElement('div');
@@ -153,13 +177,13 @@ describe('设置页复制模式选择', () => {
 
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     await act(async () => {
-      radios[1]?.click();
+      radios[0]?.click();
     });
     await flush();
 
     const updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
-    expect(updated[1]?.getAttribute('aria-checked')).toBe('false');
+    expect(updated[0]?.getAttribute('aria-checked')).toBe('false');
+    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
     expect(container.querySelector('[role="status"]')?.textContent).toContain('保存失败');
 
     await act(async () => {
@@ -189,13 +213,15 @@ describe('设置页复制模式示例对比区', () => {
     return card!;
   }
 
-  it('默认渲染普通模式与简洁模式示例，内容由真实复制链路生成', async () => {
+  it('默认渲染详细模式与简洁模式示例，内容由真实复制链路生成', async () => {
     const { container, root } = await renderApp();
     const examples = buildCopyModeExamples();
     const normalCard = getExampleCard(container, 'normal');
     const compactCard = getExampleCard(container, 'compact');
 
     expect(container.querySelectorAll('[data-copy-mode-example]')).toHaveLength(2);
+    expect(container.textContent).toContain(`详细 ${examples.normal.charCount} 字符`);
+    expect(container.textContent).not.toContain(`普通 ${examples.normal.charCount} 字符`);
     expect(normalCard.querySelector('pre')?.textContent).toBe(examples.normal.text);
     expect(normalCard.querySelector('pre')?.textContent).toBe(buildCopyModeExampleText('normal'));
     expect(compactCard.querySelector('pre')?.textContent).toBe(examples.compact.text);
@@ -326,17 +352,19 @@ describe('设置页复制模式示例对比区', () => {
     });
   });
 
-  it('默认普通模式示例为当前生效，简洁模式示例作为对比参考', async () => {
+  it('默认简洁模式示例为当前生效，详细模式示例作为对比参考', async () => {
     const { container, root } = await renderApp();
     const normalCard = getExampleCard(container, 'normal');
     const compactCard = getExampleCard(container, 'compact');
 
-    expect(normalCard.getAttribute('data-active')).toBe('true');
-    expect(normalCard.textContent).toContain('当前生效');
-    expect(normalCard.textContent).not.toContain('对比参考');
-    expect(compactCard.getAttribute('data-active')).toBe('false');
-    expect(compactCard.textContent).toContain('对比参考');
-    expect(compactCard.textContent).toContain('切换为此模式');
+    expect(compactCard.getAttribute('data-active')).toBe('true');
+    expect(compactCard.textContent).toContain('当前生效');
+    expect(compactCard.textContent).not.toContain('对比参考');
+    expect(normalCard.getAttribute('data-active')).toBe('false');
+    expect(normalCard.textContent).toContain('对比参考');
+    expect(normalCard.textContent).toContain('切换为此模式');
+    expect(normalCard.textContent).toContain('详细模式复制示例');
+    expect(compactCard.textContent).toContain('简洁模式复制示例');
 
     await act(async () => {
       root.unmount();
@@ -348,21 +376,21 @@ describe('设置页复制模式示例对比区', () => {
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
 
     await act(async () => {
-      radios[1]?.click();
+      radios[0]?.click();
     });
     await flush();
 
     const compactCard = getExampleCard(container, 'compact');
     const normalCard = getExampleCard(container, 'normal');
-    expect(compactCard.getAttribute('data-active')).toBe('true');
-    expect(compactCard.textContent).toContain('当前生效');
-    expect(normalCard.getAttribute('data-active')).toBe('false');
-    expect(normalCard.textContent).toContain('对比参考');
-    expect(normalCard.textContent).toContain('切换为此模式');
+    expect(normalCard.getAttribute('data-active')).toBe('true');
+    expect(normalCard.textContent).toContain('当前生效');
+    expect(compactCard.getAttribute('data-active')).toBe('false');
+    expect(compactCard.textContent).toContain('对比参考');
+    expect(compactCard.textContent).toContain('切换为此模式');
 
-    // 点击对比参考卡片右上角的快捷切换按钮可切回普通模式
+    // 点击对比参考卡片右上角的快捷切换按钮可切回简洁模式
     storageLocal.set.mockClear();
-    const switchButton = Array.from(normalCard.querySelectorAll<HTMLButtonElement>('button')).find(
+    const switchButton = Array.from(compactCard.querySelectorAll<HTMLButtonElement>('button')).find(
       (button) => button.textContent?.includes('切换为此模式'),
     );
     expect(switchButton).toBeDefined();
@@ -371,10 +399,10 @@ describe('设置页复制模式示例对比区', () => {
     });
     await flush();
 
-    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'normal' });
-    expect(getExampleCard(container, 'normal').getAttribute('data-active')).toBe('true');
-    expect(getExampleCard(container, 'normal').textContent).toContain('当前生效');
-    expect(getExampleCard(container, 'compact').getAttribute('data-active')).toBe('false');
+    expect(storageLocal.set).toHaveBeenCalledWith({ [STORAGE_KEYS.copyMode]: 'compact' });
+    expect(getExampleCard(container, 'compact').getAttribute('data-active')).toBe('true');
+    expect(getExampleCard(container, 'compact').textContent).toContain('当前生效');
+    expect(getExampleCard(container, 'normal').getAttribute('data-active')).toBe('false');
 
     await act(async () => {
       root.unmount();
@@ -385,8 +413,8 @@ describe('设置页复制模式示例对比区', () => {
     const { container, root } = await renderApp();
     const radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     expect(radios).toHaveLength(2);
-    expect(radios[0]?.tabIndex).toBe(0);
-    expect(radios[1]?.tabIndex).toBe(-1);
+    expect(radios[0]?.tabIndex).toBe(-1);
+    expect(radios[1]?.tabIndex).toBe(0);
 
     const pressArrow = async (
       target: HTMLButtonElement,
@@ -401,40 +429,41 @@ describe('设置页复制模式示例对比区', () => {
       return dispatched;
     };
 
-    const rightEvent = await pressArrow(radios[0]!, 'ArrowRight');
+    // ArrowRight 从默认简洁模式循环到详细模式
+    const rightEvent = await pressArrow(radios[1]!, 'ArrowRight');
     expect(rightEvent.defaultPrevented).toBe(true);
     let updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    expect(updated[0]?.getAttribute('aria-checked')).toBe('false');
-    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
-    expect(updated[0]?.tabIndex).toBe(-1);
-    expect(updated[1]?.tabIndex).toBe(0);
-    expect(document.activeElement).toBe(updated[1]);
-    expect(getExampleCard(container, 'compact').getAttribute('data-active')).toBe('true');
-
-    // ArrowUp 回到上一个模式（普通模式）
-    await pressArrow(updated[1]!, 'ArrowUp');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
-    expect(updated[0]?.tabIndex).toBe(0);
-    expect(updated[1]?.tabIndex).toBe(-1);
-    expect(document.activeElement).toBe(updated[0]);
-
-    // ArrowDown 切到下一个模式（简洁模式）
-    await pressArrow(updated[0]!, 'ArrowDown');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
-    expect(updated[1]?.tabIndex).toBe(0);
-    expect(updated[0]?.tabIndex).toBe(-1);
-    expect(document.activeElement).toBe(updated[1]);
-
-    // ArrowLeft 切回上一个模式（普通模式）
-    await pressArrow(updated[1]!, 'ArrowLeft');
-    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(updated[1]?.getAttribute('aria-checked')).toBe('false');
     expect(updated[0]?.tabIndex).toBe(0);
     expect(updated[1]?.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(updated[0]);
     expect(getExampleCard(container, 'normal').getAttribute('data-active')).toBe('true');
+
+    // ArrowUp 回到上一个模式（简洁模式）
+    await pressArrow(updated[0]!, 'ArrowUp');
+    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
+    expect(updated[1]?.tabIndex).toBe(0);
+    expect(updated[0]?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(updated[1]);
+
+    // ArrowDown 切到下一个模式（详细模式）
+    await pressArrow(updated[1]!, 'ArrowDown');
+    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(updated[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(updated[0]?.tabIndex).toBe(0);
+    expect(updated[1]?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(updated[0]);
+
+    // ArrowLeft 切回上一个模式（简洁模式）
+    await pressArrow(updated[0]!, 'ArrowLeft');
+    updated = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    expect(updated[1]?.getAttribute('aria-checked')).toBe('true');
+    expect(updated[1]?.tabIndex).toBe(0);
+    expect(updated[0]?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(updated[1]);
+    expect(getExampleCard(container, 'compact').getAttribute('data-active')).toBe('true');
 
     await act(async () => {
       root.unmount();
@@ -442,6 +471,9 @@ describe('设置页复制模式示例对比区', () => {
   });
 
   it('异步延迟保存期间与完成后焦点始终停留在目标 radio，且不会重复写入', async () => {
+    storageLocal.get.mockImplementation(async (key: string) =>
+      key === STORAGE_KEYS.copyMode ? { [key]: 'normal' } : {},
+    );
     const { container, root } = await renderApp();
     let radios = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
 
@@ -460,7 +492,7 @@ describe('设置页复制模式示例对比区', () => {
       await flush();
     };
 
-    // ArrowRight：保存 Promise 挂起期间焦点保持在目标简洁模式按钮
+    // 初始为已保存的详细模式；ArrowRight：保存 Promise 挂起期间焦点保持在目标简洁模式按钮
     const rightSave = createDeferred();
     storageLocal.set.mockImplementationOnce(() => rightSave.promise);
     await pressArrow(radios[0]!, 'ArrowRight');
@@ -495,7 +527,7 @@ describe('设置页复制模式示例对比区', () => {
     expect(radios[1]?.tabIndex).toBe(0);
     expect(document.activeElement).toBe(radios[1]);
 
-    // ArrowLeft：同样在延迟保存进行中与完成后保持焦点在普通模式按钮
+    // ArrowLeft：同样在延迟保存进行中与完成后保持焦点在详细模式按钮
     const leftSave = createDeferred();
     storageLocal.set.mockImplementationOnce(() => leftSave.promise);
     await pressArrow(radios[1]!, 'ArrowLeft');
