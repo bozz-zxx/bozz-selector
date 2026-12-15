@@ -75,9 +75,65 @@ function drag(
   mouse(document, 'mouseup', { clientX: to.x, clientY: to.y });
 }
 
+/** 模拟随滚动变化的文档矩形：getBoundingClientRect 返回相对当前视口的坐标 */
+function setDocumentRect(
+  element: Element,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): void {
+  element.getBoundingClientRect = () =>
+    makeRect(left - window.scrollX, top - window.scrollY, width, height);
+}
+
+function setScrollable(options: { height?: number; width?: number }): void {
+  if (options.height !== undefined) {
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      configurable: true,
+      value: options.height,
+    });
+  }
+  if (options.width !== undefined) {
+    Object.defineProperty(document.documentElement, 'scrollWidth', {
+      configurable: true,
+      value: options.width,
+    });
+  }
+}
+
+function mockAnimationFrames() {
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextId = 1;
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    const id = nextId;
+    nextId += 1;
+    frames.set(id, callback);
+    return id;
+  });
+  const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    frames.delete(id);
+  });
+  return {
+    rafSpy,
+    cafSpy,
+    pending: () => frames.size,
+    flush: () => {
+      const callbacks = Array.from(frames.values());
+      frames.clear();
+      for (const callback of callbacks) callback(16);
+    },
+  };
+}
+
 afterEach(() => {
   document.body.innerHTML = '';
   document.documentElement.style.removeProperty('cursor');
+  window.scrollTo(0, 0);
+  const docElement = document.documentElement as unknown as Record<string, unknown>;
+  delete docElement.scrollHeight;
+  delete docElement.scrollWidth;
+  vi.restoreAllMocks();
 });
 
 describe('AreaPicker 生命周期与光标', () => {
@@ -240,6 +296,204 @@ describe('AreaPicker 拖拽框选交互', () => {
       expect(picker.isActive).toBe(true);
     } finally {
       picker.destroy();
+    }
+  });
+
+  it('拖拽到底部边缘时启动自动滚动，滚动后选区随文档坐标扩大，松手停止循环', () => {
+    const card = buildCard();
+    setScrollable({ height: 3000 });
+    const frames = mockAnimationFrames();
+    const scrollBySpy = vi.spyOn(window, 'scrollBy');
+    const { picker, onSelect } = createPicker();
+    try {
+      picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 50 });
+      mouse(document, 'mousemove', { clientX: 450, clientY: 760 });
+      expect(picker.isDragging).toBe(true);
+      expect(frames.rafSpy).toHaveBeenCalledTimes(1);
+      expect(frames.pending()).toBe(1);
+
+      frames.flush();
+      // 760 位于底部边缘内（768 - 48 = 720），越靠近底边速度越快
+      expect(scrollBySpy).toHaveBeenCalledWith(0, 19);
+      expect(window.scrollY).toBe(19);
+
+      // 滚动后立即刷新选框：文档选区底部 = 760 + 19，视口内紧贴底边 760
+      const box = document.querySelector<HTMLElement>('[data-vpb-area-box="box"]');
+      expect(box?.style.top).toBe('31px');
+      expect(box?.style.height).toBe('729px');
+      expect(document.querySelector<HTMLElement>('[data-vpb-area-box="label"]')?.textContent).toBe(
+        '1 个元素',
+      );
+      // 仍处于边缘，继续排下一帧
+      expect(frames.pending()).toBe(1);
+
+      mouse(document, 'mouseup', { clientX: 450, clientY: 760 });
+      expect(frames.cafSpy).toHaveBeenCalled();
+      expect(frames.pending()).toBe(0);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      const [elements, selectionRect] = onSelect.mock.calls[0] as [
+        Element[],
+        { left: number; top: number; right: number; bottom: number },
+      ];
+      expect(elements).toEqual([card]);
+      // 锚定矩形换算回视口坐标
+      expect(selectionRect).toMatchObject({ left: 50, top: 31, right: 450, bottom: 760 });
+    } finally {
+      picker.destroy();
+      scrollBySpy.mockRestore();
+      frames.rafSpy.mockRestore();
+      frames.cafSpy.mockRestore();
+    }
+  });
+
+  it('拖拽期间页面滚动不取消拖拽，文档坐标选区扩大并跨滚屏选中滚出视口上方的元素', () => {
+    document.body.innerHTML = `
+      <article id="above">顶部卡片</article>
+      <article id="below">底部卡片</article>
+    `;
+    const above = document.getElementById('above')!;
+    const below = document.getElementById('below')!;
+    setDocumentRect(above, 100, 100, 200, 100);
+    setDocumentRect(below, 100, 900, 200, 100);
+    setScrollable({ height: 3000 });
+    const { picker, onSelect } = createPicker();
+    try {
+      picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 50 });
+      mouse(document, 'mousemove', { clientX: 450, clientY: 150 });
+      expect(picker.isDragging).toBe(true);
+
+      // 拖拽中页面滚下 500px：above 已滚出视口上方，但拖拽不能被取消
+      window.scrollBy(0, 500);
+      window.dispatchEvent(new Event('scroll'));
+      expect(picker.isDragging).toBe(true);
+
+      const box = document.querySelector<HTMLElement>('[data-vpb-area-box="box"]');
+      expect(box?.style.display).toBe('block');
+      // 文档选区 50..650 减去 scrollY 500 并夹紧到视口：0..150
+      expect(box?.style.top).toBe('0px');
+      expect(box?.style.height).toBe('150px');
+      expect(document.querySelector<HTMLElement>('[data-vpb-area-box="label"]')?.textContent).toBe(
+        '1 个元素',
+      );
+      // 已滚出视口上方的预览框跳过渲染
+      const visiblePreviews = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-vpb-area-preview="box"]'),
+      ).filter((element) => element.style.display === 'block');
+      expect(visiblePreviews).toHaveLength(0);
+
+      mouse(document, 'mouseup', { clientX: 450, clientY: 150 });
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      const [elements, selectionRect] = onSelect.mock.calls[0] as [
+        Element[],
+        { left: number; top: number; right: number; bottom: number },
+      ];
+      expect(elements.map((element) => element.id)).toEqual(['above']);
+      expect(selectionRect).toMatchObject({ left: 50, top: 0, right: 450, bottom: 150 });
+    } finally {
+      picker.destroy();
+    }
+  });
+
+  it('鼠标移入安全区、按 Esc 或窗口失焦会取消自动滚动帧', () => {
+    buildCard();
+    setScrollable({ height: 3000 });
+    const frames = mockAnimationFrames();
+    const scrollBySpy = vi.spyOn(window, 'scrollBy');
+    const { picker, onCancel } = createPicker();
+    try {
+      picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 50 });
+      mouse(document, 'mousemove', { clientX: 450, clientY: 760 });
+      expect(frames.pending()).toBe(1);
+
+      // 移回中间安全区：取消已排队的帧
+      mouse(document, 'mousemove', { clientX: 450, clientY: 400 });
+      expect(frames.cafSpy).toHaveBeenCalled();
+      expect(frames.pending()).toBe(0);
+
+      // 靠近顶部边缘：向上滚动（负值）
+      window.scrollTo(0, 500);
+      mouse(document, 'mousemove', { clientX: 450, clientY: 10 });
+      expect(frames.pending()).toBe(1);
+      frames.flush();
+      expect(scrollBySpy).toHaveBeenCalledWith(0, -18);
+      expect(window.scrollY).toBe(482);
+      expect(frames.pending()).toBe(1);
+
+      // Esc 取消拖拽并清理自动滚动循环
+      document.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+      expect(frames.cafSpy).toHaveBeenCalled();
+      expect(frames.pending()).toBe(0);
+      expect(picker.isActive).toBe(false);
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    } finally {
+      picker.destroy();
+      scrollBySpy.mockRestore();
+      frames.rafSpy.mockRestore();
+      frames.cafSpy.mockRestore();
+    }
+
+    // 窗口失焦同样取消拖拽与自动滚动
+    const second = createPicker();
+    const secondFrames = mockAnimationFrames();
+    try {
+      second.picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 50 });
+      mouse(document, 'mousemove', { clientX: 450, clientY: 760 });
+      expect(secondFrames.pending()).toBe(1);
+      window.dispatchEvent(new Event('blur'));
+      expect(secondFrames.cafSpy).toHaveBeenCalled();
+      expect(secondFrames.pending()).toBe(0);
+      expect(second.picker.isDragging).toBe(false);
+    } finally {
+      second.picker.destroy();
+      secondFrames.rafSpy.mockRestore();
+      secondFrames.cafSpy.mockRestore();
+    }
+  });
+
+  it('页面可横向滚动时靠近右边缘触发横向自动滚动，不可滚动时忽略横向速度', () => {
+    buildCard();
+    setScrollable({ height: 3000, width: 3000 });
+    const frames = mockAnimationFrames();
+    const scrollBySpy = vi.spyOn(window, 'scrollBy');
+    const { picker } = createPicker();
+    try {
+      picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 100 });
+      mouse(document, 'mousemove', { clientX: 1020, clientY: 100 });
+      expect(frames.pending()).toBe(1);
+      frames.flush();
+      // 1020 位于右侧边缘（1024 - 48 = 976）：(1020 - 976) / 48 => 4 + 16.5 => 21
+      expect(scrollBySpy).toHaveBeenCalledWith(21, 0);
+    } finally {
+      picker.destroy();
+      scrollBySpy.mockRestore();
+      frames.rafSpy.mockRestore();
+      frames.cafSpy.mockRestore();
+    }
+
+    window.scrollTo(0, 0);
+    setScrollable({ height: 3000, width: 1024 });
+    const noHorizontal = mockAnimationFrames();
+    const noHorizontalScrollBy = vi.spyOn(window, 'scrollBy');
+    const second = createPicker();
+    try {
+      // 横向不可滚动（scrollWidth 未超过视口宽度），即使靠近右边缘也不横向滚动
+      second.picker.start();
+      mouse(document.body, 'mousedown', { clientX: 50, clientY: 100 });
+      mouse(document, 'mousemove', { clientX: 1020, clientY: 400 });
+      expect(noHorizontal.pending()).toBe(0);
+      expect(noHorizontalScrollBy).not.toHaveBeenCalled();
+    } finally {
+      second.picker.destroy();
+      noHorizontalScrollBy.mockRestore();
+      noHorizontal.rafSpy.mockRestore();
+      noHorizontal.cafSpy.mockRestore();
     }
   });
 

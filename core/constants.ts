@@ -42,6 +42,12 @@ export const MAX_PROMPT_LENGTH = 60000;
 
 /** 范围选择模式的最小拖拽位移（px）：低于该值视为误点，不触发框选 */
 export const AREA_SELECT_DRAG_THRESHOLD = 4;
+/** 范围选择拖拽时触发边缘自动滚动的视口边缘感应区（px） */
+export const AREA_SELECT_AUTOSCROLL_EDGE = 48;
+/** 边缘自动滚动的最小速度（px/帧） */
+export const AREA_SELECT_AUTOSCROLL_MIN_SPEED = 4;
+/** 边缘自动滚动的最大速度（px/帧） */
+export const AREA_SELECT_AUTOSCROLL_MAX_SPEED = 22;
 
 /** 元素截图四周额外包含的上下文边距（px） */
 export const SCREENSHOT_PADDING_PX = 24;

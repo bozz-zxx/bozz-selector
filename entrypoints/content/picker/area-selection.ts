@@ -1,6 +1,15 @@
+import {
+  AREA_SELECT_AUTOSCROLL_EDGE,
+  AREA_SELECT_AUTOSCROLL_MAX_SPEED,
+  AREA_SELECT_AUTOSCROLL_MIN_SPEED,
+} from '../../../core/constants';
 import type { AreaSelectScope } from '../../../core/types';
 
-/** 视口坐标系下的矩形（clientX / clientY / getBoundingClientRect 同一坐标系） */
+/**
+ * 矩形坐标（left/top/right/bottom）。
+ * 选区与候选元素默认使用文档坐标系（视口坐标 + 滚动偏移），
+ * 与视口无关，可在跨屏滚动拖拽时保持稳定；工具函数本身与坐标系无关。
+ */
 export interface SelectionRect {
   left: number;
   top: number;
@@ -26,6 +35,12 @@ export interface CollectAreaCandidatesOptions {
   pluginRoot?: Element | null;
   /** 视口尺寸，默认读取 document.defaultView */
   viewport?: ViewportSize;
+  /**
+   * 滚动偏移（window.scrollX / window.scrollY）。
+   * 提供时会把 getBoundingClientRect() 的视口矩形平移为文档矩形，
+   * 页面根容器判定仍使用平移前的视口矩形与视口尺寸比较。
+   */
+  scrollOffset?: { x: number; y: number };
 }
 
 /** 永远不参与框选的元数据 / 文档根元素 */
@@ -90,6 +105,45 @@ export function normalizeSelectionRect(
     right: Math.max(startX, endX),
     bottom: Math.max(startY, endY),
   };
+}
+
+/** 平移矩形（例如视口坐标 + 滚动偏移 => 文档坐标） */
+export function translateRect(
+  rect: SelectionRect,
+  offsetX: number,
+  offsetY: number,
+): SelectionRect {
+  return {
+    left: rect.left + offsetX,
+    top: rect.top + offsetY,
+    right: rect.right + offsetX,
+    bottom: rect.bottom + offsetY,
+  };
+}
+
+/**
+ * 根据鼠标在视口某一轴上的位置计算边缘自动滚动速度（px/帧）。
+ * 中间安全区返回 0；靠近顶部/左侧返回负值，靠近底部/右侧返回正值；
+ * 越贴近或超出边缘速度越快，线性映射在 minSpeed 与 maxSpeed 之间。
+ */
+export function computeAutoScrollSpeed(
+  position: number,
+  viewportSize: number,
+  edgeZone: number = AREA_SELECT_AUTOSCROLL_EDGE,
+  minSpeed: number = AREA_SELECT_AUTOSCROLL_MIN_SPEED,
+  maxSpeed: number = AREA_SELECT_AUTOSCROLL_MAX_SPEED,
+): number {
+  if (viewportSize <= 0 || edgeZone <= 0) return 0;
+  if (position <= edgeZone) {
+    const depth = Math.min(Math.max((edgeZone - position) / edgeZone, 0), 1);
+    return -Math.round(minSpeed + (maxSpeed - minSpeed) * depth);
+  }
+  const bottomStart = viewportSize - edgeZone;
+  if (position >= bottomStart) {
+    const depth = Math.min(Math.max((position - bottomStart) / edgeZone, 0), 1);
+    return Math.round(minSpeed + (maxSpeed - minSpeed) * depth);
+  }
+  return 0;
 }
 
 export function rectWidth(rect: SelectionRect): number {
@@ -226,6 +280,8 @@ export function collectAreaCandidates(
   if (!root) return [];
   const viewport = options.viewport ?? getViewport(doc);
   const pluginRoot = options.pluginRoot ?? null;
+  const offsetX = options.scrollOffset?.x ?? 0;
+  const offsetY = options.scrollOffset?.y ?? 0;
   const result: AreaCandidate[] = [];
   const elements = Array.from(root.querySelectorAll('*'));
 
@@ -233,9 +289,14 @@ export function collectAreaCandidates(
     if (isIgnoredElement(element)) continue;
     if (pluginRoot && (element === pluginRoot || pluginRoot.contains(element))) continue;
     if (isHiddenByStyle(element)) continue;
-    const rect = toSelectionRect(element.getBoundingClientRect());
-    if (rectWidth(rect) <= 0 || rectHeight(rect) <= 0) continue;
-    if (isPageLevelContainer(element, rect, viewport, body)) continue;
+    // 视口矩形用于真实尺寸与可见性判定，文档矩形用于后续跨滚屏命中计算
+    const viewportRect = toSelectionRect(element.getBoundingClientRect());
+    if (rectWidth(viewportRect) <= 0 || rectHeight(viewportRect) <= 0) continue;
+    if (isPageLevelContainer(element, viewportRect, viewport, body)) continue;
+    const rect =
+      offsetX !== 0 || offsetY !== 0
+        ? translateRect(viewportRect, offsetX, offsetY)
+        : viewportRect;
     result.push({ element, rect });
   }
   return result;
