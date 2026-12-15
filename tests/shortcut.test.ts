@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_AREA_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
+  formatShortcutCompact,
   getShortcutParts,
   isCommonEditingShortcut,
   isReservedShortcut,
@@ -123,6 +125,13 @@ describe('normalizeShortcut', () => {
     expect(normalizeShortcut(null)).toEqual(DEFAULT_SHORTCUT);
   });
 
+  it('支持指定回退默认值（范围选择快捷键）', () => {
+    expect(normalizeShortcut({ code: 'Escape' }, DEFAULT_AREA_SHORTCUT)).toEqual(
+      DEFAULT_AREA_SHORTCUT,
+    );
+    expect(normalizeShortcut(undefined, DEFAULT_AREA_SHORTCUT)).toEqual(DEFAULT_AREA_SHORTCUT);
+  });
+
   it('合法值只保留已知字段', () => {
     const normalized = normalizeShortcut({ ...DEFAULT_SHORTCUT, extra: true });
     expect(normalized).toEqual(DEFAULT_SHORTCUT);
@@ -183,6 +192,23 @@ describe('formatShortcut', () => {
     });
     expect(getShortcutParts(full)).toEqual(['Ctrl', 'Alt', 'Shift', 'Meta', 'K']);
     expect(formatShortcut(full)).toBe('Ctrl + Alt + Shift + Meta + K');
+  });
+});
+
+describe('范围选择默认快捷键', () => {
+  it('默认为 Alt + Shift + Z，与元素选择默认键不冲突且非保留组合', () => {
+    expect(DEFAULT_AREA_SHORTCUT).toEqual({
+      code: 'KeyZ',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+    expect(formatShortcut(DEFAULT_AREA_SHORTCUT)).toBe('Alt + Shift + Z');
+    expect(formatShortcutCompact(DEFAULT_AREA_SHORTCUT)).toBe('Alt+Shift+Z');
+    expect(shortcutEquals(DEFAULT_AREA_SHORTCUT, DEFAULT_SHORTCUT)).toBe(false);
+    expect(isReservedShortcut(DEFAULT_AREA_SHORTCUT)).toBe(false);
+    expect(isCommonEditingShortcut(DEFAULT_AREA_SHORTCUT)).toBe(false);
   });
 });
 

@@ -19,14 +19,16 @@ import {
   normalizeAreaSelectScope,
 } from '../core/area-select-scope';
 import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from '../core/copy-mode';
-import { DEFAULT_SHORTCUT } from '../core/shortcut';
+import { DEFAULT_AREA_SHORTCUT, DEFAULT_SHORTCUT } from '../core/shortcut';
 import {
   getContentStorageKey,
   getPageKey,
   loadAreaSelectScope,
+  loadAreaShortcutConfig,
   loadCopyMode,
   loadShortcutConfig,
   saveAreaSelectScope,
+  saveAreaShortcutConfig,
   saveCopyMode,
   saveShortcutConfig,
   STORAGE_KEYS,
@@ -123,6 +125,44 @@ describe('saveShortcutConfig', () => {
   it('写入异常返回 false', async () => {
     storageLocal.set.mockRejectedValue(new Error('boom'));
     await expect(saveShortcutConfig(DEFAULT_SHORTCUT)).resolves.toBe(false);
+  });
+});
+
+describe('范围选择快捷键存储', () => {
+  it('使用独立存储键读取合法配置', async () => {
+    storageLocal.get.mockResolvedValue({
+      [STORAGE_KEYS.areaShortcut]: DEFAULT_AREA_SHORTCUT,
+    });
+
+    await expect(loadAreaShortcutConfig()).resolves.toEqual(DEFAULT_AREA_SHORTCUT);
+    expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.areaShortcut);
+  });
+
+  it('缺失或非法时返回 null', async () => {
+    storageLocal.get.mockResolvedValue({});
+    await expect(loadAreaShortcutConfig()).resolves.toBeNull();
+
+    storageLocal.get.mockResolvedValue({
+      [STORAGE_KEYS.areaShortcut]: { ...DEFAULT_AREA_SHORTCUT, code: 'Escape' },
+    });
+    await expect(loadAreaShortcutConfig()).resolves.toBeNull();
+  });
+
+  it('写入独立存储键并返回 true', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+
+    await expect(saveAreaShortcutConfig(DEFAULT_AREA_SHORTCUT)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.areaShortcut]: DEFAULT_AREA_SHORTCUT,
+    });
+  });
+
+  it('非法配置不写入并返回 false', async () => {
+    storageLocal.set.mockResolvedValue(undefined);
+    await expect(
+      saveAreaShortcutConfig({ ...DEFAULT_AREA_SHORTCUT, code: 'Escape' }),
+    ).resolves.toBe(false);
+    expect(storageLocal.set).not.toHaveBeenCalled();
   });
 });
 

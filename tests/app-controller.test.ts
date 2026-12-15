@@ -157,6 +157,18 @@ function pressKeys(init: KeyboardEventInit): KeyboardEvent {
   return event;
 }
 
+function pressAreaShortcut(): KeyboardEvent {
+  return pressKeys({ code: 'KeyZ', key: 'z', altKey: true, shiftKey: true });
+}
+
+function createAreaPickerStub() {
+  return {
+    start: vi.fn(),
+    stop: vi.fn(),
+    destroy: vi.fn(),
+  };
+}
+
 const CUSTOM_SHORTCUT: ShortcutConfig = {
   code: 'KeyK',
   ctrl: true,
@@ -424,6 +436,114 @@ describe('AppController 快捷键', () => {
 
       pressKeys({ code: 'KeyK', key: 'k', ctrlKey: true, altKey: true });
       expect(controller.mode).toBe('selecting');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('hidden 状态下按 Alt+Shift+Z 进入范围选择模式，再按返回 hidden', () => {
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    try {
+      const first = pressAreaShortcut();
+      expect(first.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('area-selecting');
+      expect(areaPicker.start).toHaveBeenCalledTimes(1);
+      expect(picker.start).not.toHaveBeenCalled();
+
+      pressAreaShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(areaPicker.stop).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('editing 下范围选择快捷键进入与退出之间切换，并与元素选择互斥', () => {
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    try {
+      controller.open();
+      picker.stop.mockClear();
+      areaPicker.stop.mockClear();
+      areaPicker.start.mockClear();
+      picker.start.mockClear();
+      pressAreaShortcut();
+      expect(controller.mode).toBe('area-selecting');
+      expect(picker.stop).toHaveBeenCalled();
+      expect(areaPicker.start).toHaveBeenCalledTimes(1);
+
+      // 范围选择模式中按元素选择快捷键，切换到单元素选择并停掉范围选择器
+      pressShortcut();
+      expect(controller.mode).toBe('selecting');
+      expect(areaPicker.stop).toHaveBeenCalledTimes(1);
+      expect(picker.start).toHaveBeenCalledTimes(1);
+
+      // 单元素选择中按范围选择快捷键，切回范围选择
+      pressAreaShortcut();
+      expect(controller.mode).toBe('area-selecting');
+      expect(areaPicker.start).toHaveBeenCalledTimes(2);
+
+      pressAreaShortcut();
+      expect(controller.mode).toBe('editing');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('支持自定义范围选择快捷键，并通过 setter 热切换', () => {
+    const areaPicker = createAreaPickerStub();
+    const customArea: ShortcutConfig = {
+      code: 'KeyY',
+      ctrl: true,
+      alt: true,
+      shift: false,
+      meta: false,
+    };
+    const controller = new AppController({
+      picker: createPickerStub(),
+      areaPicker,
+      areaShortcut: customArea,
+    });
+    try {
+      const defaultEvent = pressAreaShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(defaultEvent.defaultPrevented).toBe(false);
+
+      pressKeys({ code: 'KeyY', key: 'y', ctrlKey: true, altKey: true });
+      expect(controller.mode).toBe('area-selecting');
+
+      controller.setAreaShortcut({
+        code: 'KeyU',
+        ctrl: true,
+        alt: true,
+        shift: false,
+        meta: false,
+      });
+      controller.stopAreaSelecting();
+      const oldEvent = pressKeys({ code: 'KeyY', key: 'y', ctrlKey: true, altKey: true });
+      expect(controller.mode).toBe('hidden');
+      expect(oldEvent.defaultPrevented).toBe(false);
+
+      pressKeys({ code: 'KeyU', key: 'u', ctrlKey: true, altKey: true });
+      expect(controller.mode).toBe('area-selecting');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('范围选择模式下按 Esc 退出并回到 editing', () => {
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    try {
+      controller.setMode('area-selecting');
+      const esc = pressKeys({ code: 'Escape', key: 'Escape' });
+      expect(esc.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('hidden');
+      expect(areaPicker.stop).toHaveBeenCalledTimes(1);
     } finally {
       controller.destroy();
     }

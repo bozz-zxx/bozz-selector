@@ -16,6 +16,8 @@ export const STORAGE_KEYS = {
   windowState: 'vpb:window-state:v6',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
+  // v1：全局的范围选择（拖拽框选）快捷键配置
+  areaShortcut: 'vpb:shortcut:area:v1',
   // v1：全局复制模式（内部值保留 normal / compact，normal 对外展示为「详细模式」）
   copyMode: 'vpb:copy-mode:v1',
   // v1：全局范围选择模式（拖拽框选）层级策略
@@ -102,10 +104,8 @@ export async function saveWindowState(state: EditorWindowState): Promise<void> {
   }
 }
 
-/** 读取快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
-export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
+async function loadShortcutFromKey(key: string): Promise<ShortcutConfig | null> {
   try {
-    const key = STORAGE_KEYS.shortcut;
     const result = await browser.storage.local.get(key);
     const stored = result?.[key];
     if (!isShortcutConfig(stored)) return null;
@@ -121,12 +121,11 @@ export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
   }
 }
 
-/** 保存快捷键配置；返回是否成功，供设置页展示保存反馈 */
-export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+async function saveShortcutToKey(key: string, config: ShortcutConfig): Promise<boolean> {
   try {
     if (!isShortcutConfig(config)) return false;
     await browser.storage.local.set({
-      [STORAGE_KEYS.shortcut]: {
+      [key]: {
         code: config.code,
         ctrl: config.ctrl,
         alt: config.alt,
@@ -138,6 +137,26 @@ export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolea
   } catch {
     return false;
   }
+}
+
+/** 读取元素选择快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
+export async function loadShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutFromKey(STORAGE_KEYS.shortcut);
+}
+
+/** 保存元素选择快捷键配置；返回是否成功，供设置页展示保存反馈 */
+export async function saveShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutToKey(STORAGE_KEYS.shortcut, config);
+}
+
+/** 读取范围选择快捷键配置；缺失或结构非法时返回 null，由调用方回退默认值 */
+export async function loadAreaShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutFromKey(STORAGE_KEYS.areaShortcut);
+}
+
+/** 保存范围选择快捷键配置；返回是否成功，供设置页展示保存反馈 */
+export async function saveAreaShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutToKey(STORAGE_KEYS.areaShortcut, config);
 }
 
 /** 读取复制模式；缺失或非法时回退默认的简洁模式，已保存的 normal 保持不变 */

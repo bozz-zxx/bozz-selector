@@ -5,7 +5,12 @@ import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
 import { DEFAULT_AREA_SELECT_SCOPE, normalizeAreaSelectScope } from '../../core/area-select-scope';
 import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/prompt-builder';
-import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
+import {
+  DEFAULT_AREA_SHORTCUT,
+  DEFAULT_SHORTCUT,
+  matchesShortcut,
+  normalizeShortcut,
+} from '../../core/shortcut';
 import type {
   AppMode,
   AreaSelectScope,
@@ -87,6 +92,8 @@ export interface AppControllerOptions {
   selectedOverlay?: SelectedOverlayLike;
   /** 进入元素选择模式的快捷键，缺省使用 Alt + Shift + X */
   shortcut?: ShortcutConfig;
+  /** 进入范围选择（拖拽框选）模式的快捷键，缺省使用 Alt + Shift + Z */
+  areaShortcut?: ShortcutConfig;
   /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
   /** 范围选择层级策略，缺省仅包含父元素 */
@@ -156,6 +163,7 @@ export class AppController {
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
+  private areaShortcut: ShortcutConfig;
   private copyMode: CopyMode = DEFAULT_COPY_MODE;
   private areaSelectScope: AreaSelectScope = DEFAULT_AREA_SELECT_SCOPE;
   private readonly picker: PickerLike;
@@ -170,7 +178,11 @@ export class AppController {
   private caretGuardEditor: Editor | null = null;
 
   constructor(options: AppControllerOptions = {}) {
-    this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT);
+    this.shortcut = normalizeShortcut(options.shortcut ?? DEFAULT_SHORTCUT, DEFAULT_SHORTCUT);
+    this.areaShortcut = normalizeShortcut(
+      options.areaShortcut ?? DEFAULT_AREA_SHORTCUT,
+      DEFAULT_AREA_SHORTCUT,
+    );
     this.copyMode = normalizeCopyMode(options.copyMode);
     this.areaSelectScope = normalizeAreaSelectScope(
       options.areaSelectScope ?? DEFAULT_AREA_SELECT_SCOPE,
@@ -237,9 +249,14 @@ export class AppController {
     this.refreshSelectedOverlay();
   }
 
-  /** 更新快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
+  /** 更新元素选择快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
   setShortcut(shortcut: ShortcutConfig): void {
-    this.shortcut = normalizeShortcut(shortcut);
+    this.shortcut = normalizeShortcut(shortcut, DEFAULT_SHORTCUT);
+  }
+
+  /** 更新范围选择快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
+  setAreaShortcut(shortcut: ShortcutConfig): void {
+    this.areaShortcut = normalizeShortcut(shortcut, DEFAULT_AREA_SHORTCUT);
   }
 
   /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
@@ -929,7 +946,9 @@ export class AppController {
     }
 
     // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
-    if (!matchesShortcut(event, this.shortcut)) return;
+    const isAreaShortcut = matchesShortcut(event, this.areaShortcut);
+    const isPickShortcut = matchesShortcut(event, this.shortcut);
+    if (!isAreaShortcut && !isPickShortcut) return;
 
     // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
     // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
@@ -938,11 +957,18 @@ export class AppController {
     event.stopPropagation();
     event.stopImmediatePropagation();
 
+    if (isAreaShortcut) {
+      // hidden -> 直接进入范围选择模式；再次按下退出（回到 editing 或 hidden），
+      // 在 editing / selecting 下切换到范围选择模式，与点击范围选择按钮行为一致。
+      this.toggleAreaSelecting();
+      return;
+    }
+
     if (this.modeValue === 'hidden') {
       // 编辑器关闭时直接打开并进入选择模式
       this.startPicking();
     } else {
-      // editing <-> selecting
+      // editing <-> selecting；在范围选择模式时切换到单选模式
       this.togglePicking();
     }
   };

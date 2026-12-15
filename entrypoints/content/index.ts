@@ -3,9 +3,14 @@ import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
 import { normalizeAreaSelectScope } from '../../core/area-select-scope';
 import { normalizeCopyMode } from '../../core/copy-mode';
-import { DEFAULT_SHORTCUT, normalizeShortcut } from '../../core/shortcut';
+import {
+  DEFAULT_AREA_SHORTCUT,
+  DEFAULT_SHORTCUT,
+  normalizeShortcut,
+} from '../../core/shortcut';
 import {
   loadAreaSelectScope,
+  loadAreaShortcutConfig,
   loadCopyMode,
   loadShortcutConfig,
   STORAGE_KEYS,
@@ -22,13 +27,15 @@ export default defineContentScript({
 
   async main(ctx) {
     // 先读取快捷键、复制模式与范围选择策略再创建控制器，避免页面加载初期仍使用旧默认值
-    const [shortcutConfig, copyMode, areaSelectScope] = await Promise.all([
+    const [shortcutConfig, areaShortcutConfig, copyMode, areaSelectScope] = await Promise.all([
       loadShortcutConfig(),
+      loadAreaShortcutConfig(),
       loadCopyMode(),
       loadAreaSelectScope(),
     ]);
     const shortcut = shortcutConfig ?? DEFAULT_SHORTCUT;
-    const controller = new AppController({ shortcut, copyMode, areaSelectScope });
+    const areaShortcut = areaShortcutConfig ?? DEFAULT_AREA_SHORTCUT;
+    const controller = new AppController({ shortcut, areaShortcut, copyMode, areaSelectScope });
 
     // 设置页保存后，已打开的页面通过 storage 变化立即换用新配置
     const handleStorageChange = (
@@ -38,7 +45,13 @@ export default defineContentScript({
       if (areaName !== 'local') return;
       const shortcutChange = changes[STORAGE_KEYS.shortcut];
       if (shortcutChange) {
-        controller.setShortcut(normalizeShortcut(shortcutChange.newValue));
+        controller.setShortcut(normalizeShortcut(shortcutChange.newValue, DEFAULT_SHORTCUT));
+      }
+      const areaShortcutChange = changes[STORAGE_KEYS.areaShortcut];
+      if (areaShortcutChange) {
+        controller.setAreaShortcut(
+          normalizeShortcut(areaShortcutChange.newValue, DEFAULT_AREA_SHORTCUT),
+        );
       }
       const copyModeChange = changes[STORAGE_KEYS.copyMode];
       if (copyModeChange) {

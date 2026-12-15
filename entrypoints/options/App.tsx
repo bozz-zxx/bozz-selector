@@ -8,8 +8,10 @@ import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
 import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
 import {
+  DEFAULT_AREA_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
+  formatShortcutCompact,
   getShortcutParts,
   isCommonEditingShortcut,
   isMacPlatform,
@@ -21,9 +23,11 @@ import {
 } from '../../core/shortcut';
 import {
   loadAreaSelectScope,
+  loadAreaShortcutConfig,
   loadCopyMode,
   loadShortcutConfig,
   saveAreaSelectScope,
+  saveAreaShortcutConfig,
   saveCopyMode,
   saveShortcutConfig,
 } from '../../core/storage';
@@ -82,6 +86,45 @@ const AREA_SCOPE_OPTIONS: Array<{
 
 const CARD_SHADOW = 'shadow-[0_1px_4px_rgba(15,20,25,0.04)]';
 
+type ShortcutAction = 'pick' | 'area';
+
+interface ShortcutItem {
+  id: ShortcutAction;
+  title: string;
+  description: string;
+  defaultValue: ShortcutConfig;
+}
+
+const SHORTCUT_ITEMS: ShortcutItem[] = [
+  {
+    id: 'pick',
+    title: '选择页面元素',
+    description: '按下后直接进入元素选择模式；输入框已打开时在编辑与选择模式之间切换。',
+    defaultValue: DEFAULT_SHORTCUT,
+  },
+  {
+    id: 'area',
+    title: '范围选择（拖拽框选）',
+    description: '按下后进入范围选择模式，在页面上按住鼠标左键拖拽框选元素；再次按下或按 Esc 退出。',
+    defaultValue: DEFAULT_AREA_SHORTCUT,
+  },
+];
+
+const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutConfig> = {
+  pick: DEFAULT_SHORTCUT,
+  area: DEFAULT_AREA_SHORTCUT,
+};
+
+const SHORTCUT_LOADERS: Record<ShortcutAction, () => Promise<ShortcutConfig | null>> = {
+  pick: loadShortcutConfig,
+  area: loadAreaShortcutConfig,
+};
+
+const SHORTCUT_SAVERS: Record<ShortcutAction, (config: ShortcutConfig) => Promise<boolean>> = {
+  pick: saveShortcutConfig,
+  area: saveAreaShortcutConfig,
+};
+
 interface Feedback {
   tone: FeedbackTone;
   message: string;
@@ -106,9 +149,12 @@ function getExtensionVersion(): string {
 export function App() {
   const [isMac] = useState(() => isMacPlatform());
   const [version] = useState(() => getExtensionVersion());
-  const [saved, setSaved] = useState<ShortcutConfig>(DEFAULT_SHORTCUT);
+  const [saved, setSaved] = useState<Record<ShortcutAction, ShortcutConfig>>(() => ({
+    pick: { ...DEFAULT_SHORTCUT },
+    area: { ...DEFAULT_AREA_SHORTCUT },
+  }));
   const [loaded, setLoaded] = useState(false);
-  const [recording, setRecording] = useState(false);
+  const [recording, setRecording] = useState<ShortcutAction | null>(null);
   const [recordingPreview, setRecordingPreview] = useState('');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [saving, setSaving] = useState(false);
@@ -132,14 +178,17 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [storedShortcut, storedCopyMode, storedAreaScope] = await Promise.all([
-        loadShortcutConfig(),
+      const [storedPick, storedArea, storedCopyMode, storedAreaScope] = await Promise.all([
+        SHORTCUT_LOADERS.pick(),
+        SHORTCUT_LOADERS.area(),
         loadCopyMode(),
         loadAreaSelectScope(),
       ]);
       if (cancelled) return;
-      const config = storedShortcut ?? { ...DEFAULT_SHORTCUT };
-      setSaved(config);
+      setSaved({
+        pick: storedPick ?? { ...DEFAULT_SHORTCUT },
+        area: storedArea ?? { ...DEFAULT_AREA_SHORTCUT },
+      });
       setCopyMode(storedCopyMode);
       setAreaScope(normalizeAreaSelectScope(storedAreaScope));
       setLoaded(true);
@@ -226,18 +275,23 @@ export function App() {
   };
 
   const commitShortcut = useCallback(
-    async (candidate: ShortcutConfig, successMessage?: string): Promise<void> => {
+    async (
+      action: ShortcutAction,
+      candidate: ShortcutConfig,
+      successMessage?: string,
+    ): Promise<void> => {
       setSaving(true);
-      const ok = await saveShortcutConfig(candidate);
+      const ok = await SHORTCUT_SAVERS[action](candidate);
       setSaving(false);
       if (ok) {
         const next = { ...candidate };
-        setSaved(next);
+        setSaved((previous) => ({ ...previous, [action]: next }));
+        const item = SHORTCUT_ITEMS.find((entry) => entry.id === action);
         setFeedback({
           tone: 'success',
           message:
             successMessage ??
-            `已保存为 ${formatShortcut(next, isMac)}，所有已打开网页立即生效。`,
+            `已保存「${item?.title ?? action}」为 ${formatShortcut(next, isMac)}，所有已打开网页立即生效。`,
         });
       } else {
         setFeedback({ tone: 'error', message: '保存失败，请重试。' });
@@ -255,7 +309,7 @@ export function App() {
       event.stopPropagation();
 
       if (event.key === 'Escape') {
-        setRecording(false);
+        setRecording(null);
         setRecordingPreview('');
         setFeedback(null);
         return;
@@ -301,9 +355,21 @@ export function App() {
         return;
       }
 
-      setRecording(false);
+      const duplicate = SHORTCUT_ITEMS.find(
+        (item) => item.id !== recording && shortcutEquals(saved[item.id], candidate),
+      );
+      if (duplicate) {
+        setFeedback({
+          tone: 'error',
+          message: `这个组合已被「${duplicate.title}」使用，请换一个。`,
+        });
+        return;
+      }
+
+      const action = recording;
+      setRecording(null);
       setRecordingPreview('');
-      void commitShortcut(candidate);
+      void commitShortcut(action, candidate);
     };
 
     const handleKeyUp = (event: KeyboardEvent): void => {
@@ -320,28 +386,33 @@ export function App() {
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('keyup', handleKeyUp, true);
     };
-  }, [recording, isMac, commitShortcut]);
+  }, [recording, saved, isMac, commitShortcut]);
 
-  const startRecording = (event: React.MouseEvent<HTMLButtonElement>): void => {
+  const startRecording = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    action: ShortcutAction,
+  ): void => {
     event.currentTarget.blur();
-    setRecording(true);
+    setRecording(action);
     setRecordingPreview('');
     setFeedback(null);
   };
 
   const cancelRecording = (): void => {
-    setRecording(false);
+    setRecording(null);
     setRecordingPreview('');
     setFeedback(null);
   };
 
-  const handleReset = async (): Promise<void> => {
+  const handleReset = async (action: ShortcutAction): Promise<void> => {
     if (saving) return;
-    setRecording(false);
+    const item = SHORTCUT_ITEMS.find((entry) => entry.id === action);
+    setRecording(null);
     setRecordingPreview('');
     await commitShortcut(
-      DEFAULT_SHORTCUT,
-      `已恢复默认快捷键（${formatShortcut(DEFAULT_SHORTCUT, isMac)}），所有网页立即生效。`,
+      action,
+      DEFAULT_SHORTCUTS[action],
+      `已恢复「${item?.title ?? action}」默认快捷键（${formatShortcut(DEFAULT_SHORTCUTS[action], isMac)}），所有网页立即生效。`,
     );
   };
 
@@ -349,7 +420,9 @@ export function App() {
     COPY_MODE_OPTIONS.find((option) => option.value === copyMode)?.title ?? copyMode;
   const currentAreaScopeTitle =
     AREA_SCOPE_OPTIONS.find((option) => option.value === areaScope)?.title ?? areaScope;
-  const currentShortcutLabel = formatShortcut(saved, isMac);
+  const shortcutSummary = SHORTCUT_ITEMS.map((item) =>
+    formatShortcutCompact(saved[item.id], isMac),
+  ).join(' / ');
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-4 px-4 py-6 font-sans text-[#0f1419] sm:px-6 lg:px-8 lg:py-8">
@@ -384,7 +457,7 @@ export function App() {
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
             快捷键：
-            <span className="font-mono font-medium text-[#0f1419]">{currentShortcutLabel}</span>
+            <span className="font-mono font-medium text-[#0f1419]">{shortcutSummary}</span>
           </span>
           <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
             {version}
@@ -392,7 +465,7 @@ export function App() {
         </div>
       </header>
 
-      {/* 区块一：元素选择快捷键（桌面端左右两栏） */}
+      {/* 区块一：快捷键（桌面端左右两栏） */}
       <section
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
       >
@@ -405,89 +478,112 @@ export function App() {
               <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
             </div>
             <span className="text-[11.5px] text-[#536471]">
-              默认 {formatShortcut(DEFAULT_SHORTCUT, isMac)}
+              默认 {SHORTCUT_ITEMS.map((item) => formatShortcutCompact(item.defaultValue, isMac)).join(' / ')}
             </span>
           </div>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
-            在任意网页按下快捷键即可直接开始选择元素，选中后再于元素下方展开提示词输入框。
+            可分别为「选择页面元素」「范围选择（拖拽框选）」录制快捷键，保存后在任意网页立即生效。
           </p>
 
           <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-            <div className="min-w-0 rounded-xl border border-[#eff3f4] bg-white p-4">
-              {/* 快捷键显示 / 原地录制框 */}
-              <div
-                className={[
-                  'flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
-                  recording
-                    ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
-                    : 'border-[#eff3f4] bg-[#f7f9f9]',
-                ].join(' ')}
-                aria-live="polite"
-              >
-                {recording ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
-                    <span className="text-[13px] font-medium text-[#0f1419]">
-                      {recordingPreview || '请直接按下新的快捷键组合…'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {getShortcutParts(saved, isMac).map((part, index) => (
-                      <Fragment key={`${part}-${index}`}>
-                        {index > 0 && <span className="text-xs text-[#536471]">+</span>}
-                        <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
-                          {part}
-                        </kbd>
-                      </Fragment>
-                    ))}
-                  </div>
-                )}
-
-                <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
-                  {recording ? 'Esc 取消' : '按下即保存'}
-                </span>
-              </div>
-
-              {/* 按钮组：黑主按钮 + 白描边次按钮 */}
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                {recording ? (
-                  <button
-                    type="button"
-                    onClick={cancelRecording}
-                    className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
+            <div className="min-w-0 space-y-3">
+              {SHORTCUT_ITEMS.map((item) => {
+                const config = saved[item.id];
+                const isRecording = recording === item.id;
+                const isDefault = shortcutEquals(config, item.defaultValue);
+                return (
+                  <div
+                    key={item.id}
+                    data-shortcut-action={item.id}
+                    className="rounded-xl border border-[#eff3f4] bg-white p-4"
                   >
-                    取消录制
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={startRecording}
-                    disabled={!loaded || saving}
-                    className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    修改快捷键
-                  </button>
-                )}
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-[13px] font-semibold text-[#0f1419]">{item.title}</h3>
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-[#536471]">
+                          {item.description}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] text-[#536471]">
+                        默认 {formatShortcut(item.defaultValue, isMac)}
+                      </span>
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleReset()}
-                  disabled={
-                    !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
-                  }
-                  className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  恢复默认
-                </button>
-              </div>
+                    {/* 快捷键显示 / 原地录制框 */}
+                    <div
+                      className={[
+                        'mt-3 flex min-h-[50px] items-center justify-between rounded-xl border px-4 py-2.5 transition-colors',
+                        isRecording
+                          ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
+                          : 'border-[#eff3f4] bg-[#f7f9f9]',
+                      ].join(' ')}
+                      aria-live="polite"
+                    >
+                      {isRecording ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
+                          <span className="text-[13px] font-medium text-[#0f1419]">
+                            {recordingPreview || '请直接按下新的快捷键组合…'}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {getShortcutParts(config, isMac).map((part, index) => (
+                            <Fragment key={`${item.id}-${part}-${index}`}>
+                              {index > 0 && <span className="text-xs text-[#536471]">+</span>}
+                              <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
+                                {part}
+                              </kbd>
+                            </Fragment>
+                          ))}
+                        </div>
+                      )}
+
+                      <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
+                        {isRecording ? 'Esc 取消' : '按下即保存'}
+                      </span>
+                    </div>
+
+                    {/* 按钮组：黑主按钮 + 白描边次按钮 */}
+                    <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                      {isRecording ? (
+                        <button
+                          type="button"
+                          onClick={cancelRecording}
+                          className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
+                        >
+                          取消录制
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(event) => startRecording(event, item.id)}
+                          disabled={!loaded || saving}
+                          className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          修改快捷键
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleReset(item.id)}
+                        disabled={!loaded || recording !== null || saving || isDefault}
+                        className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        恢复默认
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
 
               {feedback && (
                 <div
                   role="status"
                   aria-live="polite"
                   className={[
-                    'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                    'flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
                     feedbackClasses[feedback.tone],
                   ].join(' ')}
                 >
@@ -511,7 +607,7 @@ export function App() {
                 </li>
                 <li className="flex gap-2">
                   <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
-                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键。</span>
+                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键，两个功能不能使用相同组合。</span>
                 </li>
                 <li className="flex gap-2">
                   <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
@@ -961,7 +1057,8 @@ export function App() {
           <div className="p-5">
             <h2 className="text-[13px] font-semibold text-[#0f1419]">使用方式</h2>
             <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
-              <li>按下快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
+              <li>按下元素选择快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
+              <li>按下范围选择快捷键进入拖拽框选模式，按住鼠标左键拖拽框选元素，松手后批量加入输入框；再次按下或按 Esc 退出。</li>
               <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
               <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
             </ul>
@@ -970,7 +1067,7 @@ export function App() {
           <div className="border-t border-[#eff3f4] p-5 md:border-t-0">
             <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
             <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
-              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12。</li>
+              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，两个功能不能使用相同组合。</li>
               <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
               <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
               <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>

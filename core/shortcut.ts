@@ -1,8 +1,20 @@
 import type { ShortcutConfig } from './types';
 
-/** 默认快捷键：Alt + Shift + X，与历史版本保持一致 */
+/** 默认元素选择快捷键：Alt + Shift + X，与历史版本保持一致 */
 export const DEFAULT_SHORTCUT: ShortcutConfig = {
   code: 'KeyX',
+  ctrl: false,
+  alt: true,
+  shift: true,
+  meta: false,
+};
+
+/**
+ * 默认范围选择（拖拽框选）快捷键：Alt + Shift + Z。
+ * 与元素选择默认键 Alt + Shift + X 同修饰键、不同主键，且不在浏览器/系统保留组合内。
+ */
+export const DEFAULT_AREA_SHORTCUT: ShortcutConfig = {
+  code: 'KeyZ',
   ctrl: false,
   alt: true,
   shift: true,
@@ -104,9 +116,12 @@ export function isShortcutConfig(value: unknown): value is ShortcutConfig {
   );
 }
 
-/** 把任意存储值收敛为合法配置；非法/缺失时回退默认快捷键 */
-export function normalizeShortcut(value: unknown): ShortcutConfig {
-  if (!isShortcutConfig(value)) return { ...DEFAULT_SHORTCUT };
+/** 把任意存储值收敛为合法配置；非法/缺失时回退指定的默认快捷键 */
+export function normalizeShortcut(
+  value: unknown,
+  fallback: ShortcutConfig = DEFAULT_SHORTCUT,
+): ShortcutConfig {
+  if (!isShortcutConfig(value)) return { ...fallback };
   return {
     code: value.code,
     ctrl: value.ctrl,
