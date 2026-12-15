@@ -7,6 +7,7 @@ import {
   countTextCharacters,
   extractNodeText,
   formatElementSnapshot,
+  hasPagePathTag,
 } from '../core/prompt-builder';
 import type { ElementSnapshot } from '../core/types';
 
@@ -30,6 +31,10 @@ function elementNode(snapshot: ElementSnapshot): JSONContent {
 
 function textNode(text: string): JSONContent {
   return { type: 'text', text };
+}
+
+function pagePathNode(path: string): JSONContent {
+  return { type: 'pagePathTag', attrs: { path } };
 }
 
 function paragraph(...content: JSONContent[]): JSONContent {
@@ -171,6 +176,44 @@ describe('buildPromptText', () => {
     expect(buildPromptText({ type: 'doc', content: [] })).toBe('');
   });
 
+  it('页面路径标签按实际顺序导出为路径文本，且不影响元素编号', () => {
+    const first = makeSnapshot({ id: 'a' });
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(
+          textNode('请修改'),
+          pagePathNode('/products/list?page=2'),
+          elementNode(first),
+          textNode('按钮颜色'),
+        ),
+      ],
+    };
+    const normal = buildPromptText(doc, 'normal');
+    expect(normal.indexOf('请修改')).toBeLessThan(normal.indexOf('/products/list?page=2'));
+    expect(normal.indexOf('/products/list?page=2')).toBeLessThan(normal.indexOf('【元素 1】'));
+    expect(normal.indexOf('【元素 1】')).toBeLessThan(normal.indexOf('按钮颜色'));
+    expect(normal).toContain('标签：button');
+
+    const compact = buildPromptText(doc, 'compact');
+    expect(compact.split('\n')).toEqual([
+      '请修改',
+      '/products/list?page=2',
+      '【元素 1】标签：button 文本：登录',
+      'HTML：<button id="login">登录</button>',
+      '按钮颜色',
+    ]);
+  });
+
+  it('空路径的页面路径标签被安全跳过', () => {
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [paragraph(pagePathNode('   '), textNode('保留文字'))],
+    };
+    expect(buildPromptText(doc)).toBe('保留文字');
+    expect(hasPagePathTag(doc)).toBe(false);
+  });
+
   it('导出时过滤输入法锚点零宽空格', () => {
     const snapshot = makeSnapshot();
     const doc: JSONContent = {
@@ -210,6 +253,28 @@ describe('buildCopyText', () => {
     const text = buildCopyText('原文提示词', '/login');
     expect(text.startsWith('页面路径: /login\n\n')).toBe(true);
     expect(text.endsWith('原文提示词')).toBe(true);
+  });
+
+  it('关闭自动路径开关后不再开头附带页面路径（普通/简洁模式）', () => {
+    expect(
+      buildCopyText('原文提示词', '/login', 'normal', { includePagePath: false }),
+    ).toBe('原文提示词');
+    expect(
+      buildCopyText('第一行\n\n第二行', '/login', 'compact', { includePagePath: false }),
+    ).toBe('第一行\n第二行');
+  });
+});
+
+describe('hasPagePathTag', () => {
+  it('仅在文档包含有效页面路径标签时返回 true', () => {
+    expect(hasPagePathTag(null)).toBe(false);
+    expect(hasPagePathTag({ type: 'doc', content: [paragraph(textNode('文字'))] })).toBe(false);
+    expect(
+      hasPagePathTag({
+        type: 'doc',
+        content: [paragraph(pagePathNode('/orders?tab=1'))],
+      }),
+    ).toBe(true);
   });
 });
 

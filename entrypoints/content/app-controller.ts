@@ -1,9 +1,9 @@
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { copyTextToClipboard } from '../../core/clipboard';
 import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
-import { buildCopyText, buildPromptText } from '../../core/prompt-builder';
+import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/prompt-builder';
 import { DEFAULT_SHORTCUT, matchesShortcut, normalizeShortcut } from '../../core/shortcut';
 import type {
   AppMode,
@@ -81,11 +81,12 @@ export interface AppControllerOptions {
   getPagePath?: () => string;
 }
 
-/** 段落开头是否为第一个元素标签（此时「光标在文档开头」等于「光标跑到第一个标签之前」） */
-function startsWithElementBlock(editor: Editor): boolean {
+/** 段落开头是否为第一个行内标签（此时「光标在文档开头」等于「光标跑到第一个标签之前」） */
+function startsWithTagNode(editor: Editor): boolean {
   const firstBlock = editor.state.doc.firstChild;
   const firstInline = firstBlock?.firstChild;
-  return firstInline?.type.name === 'elementBlock';
+  const name = firstInline?.type.name;
+  return name === 'elementBlock' || name === 'pagePathTag';
 }
 
 /**
@@ -185,6 +186,11 @@ export class AppController {
 
   getCopyMode(): CopyMode {
     return this.copyMode;
+  }
+
+  /** 当前页面路径（与复制内容开头的页面路径保持同一口径：pathname + search） */
+  getCurrentPagePath(): string {
+    return this.getPagePath();
   }
 
   /** 供 useSyncExternalStore 使用，引用保持稳定 */
@@ -324,7 +330,8 @@ export class AppController {
       };
     }
 
-    const promptText = buildPromptText(editor.getJSON(), this.copyMode);
+    const doc = editor.getJSON();
+    const promptText = buildPromptText(doc, this.copyMode);
     if (!promptText.trim()) {
       return {
         ok: false,
@@ -333,8 +340,11 @@ export class AppController {
       };
     }
 
-    // 把当前页面路径放在最前面，方便 AI 定位元素所在页面
-    const copyText = buildCopyText(promptText, this.getPagePath(), this.copyMode);
+    // 默认把当前页面路径放在最前面，方便 AI 定位元素所在页面；
+    // 若输入框内已手动插入页面路径标签，则不再重复自动附带开头路径行。
+    const copyText = buildCopyText(promptText, this.getPagePath(), this.copyMode, {
+      includePagePath: !hasPagePathTag(doc),
+    });
     return {
       ok: true,
       promptText,
@@ -438,6 +448,34 @@ export class AppController {
   }
 
   insertSnapshot(snapshot: ElementSnapshot): boolean {
+    return this.appendInlineTagAtEnd({
+      type: 'elementBlock',
+      attrs: { blockId: snapshot.id, snapshot },
+    });
+  }
+
+  /**
+   * 点击输入框下方的页面路径标签条时调用：
+   * 把当前页面路径作为行内 tag 追加到文档末尾，并保持输入框聚焦。
+   */
+  insertPagePath(path?: string): boolean {
+    const targetPath = (path ?? this.getPagePath()).trim();
+    if (!targetPath) {
+      this.emitToast('当前页面路径为空', 'error');
+      return false;
+    }
+    const inserted = this.appendInlineTagAtEnd({
+      type: 'pagePathTag',
+      attrs: { path: targetPath },
+    });
+    if (inserted) {
+      this.focusEditorSoon();
+    }
+    return inserted;
+  }
+
+  /** 始终把行内标签追加到文档末尾，并补上输入法锚点与光标守护 */
+  private appendInlineTagAtEnd(node: JSONContent): boolean {
     const editor = this.editor;
     if (!editor || editor.isDestroyed) {
       this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
@@ -447,17 +485,13 @@ export class AppController {
     // 始终追加到文档末尾：选择元素时编辑器通常处于失焦状态，
     // 旧光标位置可能停留在任意位置，追加末尾符合"选完继续描述"的使用方式。
     const appendAt = TextSelection.atEnd(editor.state.doc).from;
-    const elementNode = {
-      type: 'elementBlock',
-      attrs: { blockId: snapshot.id, snapshot },
-    };
     editor
       .chain()
       // 标签后紧跟一个零宽空格文本节点：输入法组合需要文本节点作为锚点，
       // 否则组合范围会被折叠，上屏文本追加在拼音后造成重复输入。
       .insertContentAt(
         appendAt,
-        [elementNode, { type: 'text', text: ZERO_WIDTH_SPACE }],
+        [node, { type: 'text', text: ZERO_WIDTH_SPACE }],
         { updateSelection: false },
       )
       // 标签和零宽空格各占 1 个位置，把光标放到零宽空格右侧
@@ -683,9 +717,9 @@ export class AppController {
   private isCaretResetToDocStart(editor: Editor): boolean {
     const view = editor.view;
     if (view.composing || !view.hasFocus()) return false;
-    // 只有「段落开头就是第一个元素标签」时，光标落到文档开头才算异常；
+    // 只有「段落开头就是第一个行内标签」时，光标落到文档开头才算异常；
     // 文档开头是普通文字时，位置 1 是正常的光标位置，不能干预用户操作
-    if (!startsWithElementBlock(editor)) return false;
+    if (!startsWithTagNode(editor)) return false;
 
     let selection: Selection | null = null;
     try {

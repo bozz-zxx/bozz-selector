@@ -21,8 +21,17 @@ function compactOutputText(text: string): string {
 }
 
 interface PromptPart {
-  kind: 'element' | 'text';
+  kind: 'element' | 'text' | 'path';
   text: string;
+}
+
+/** 读取页面路径标签节点中的路径文本；非法或空路径返回 null */
+function readPagePath(node: JSONContent): string | null {
+  if (node.type !== 'pagePathTag') return null;
+  const path = node.attrs?.path;
+  if (typeof path !== 'string') return null;
+  const trimmed = path.trim();
+  return trimmed || null;
 }
 
 /**
@@ -60,6 +69,14 @@ export function buildPromptText(
             kind: 'element',
             text: formatElementSnapshot(snapshot, elementIndex, mode),
           });
+        }
+        continue;
+      }
+      if (node.type === 'pagePathTag') {
+        flush();
+        const path = readPagePath(node);
+        if (path) {
+          parts.push({ kind: 'path', text: path });
         }
         continue;
       }
@@ -101,8 +118,8 @@ export function buildPromptText(
         continue;
       }
       truncated = true;
-      if (part.kind === 'text') {
-        // 单个超长用户文本块放不下时跳过它，保留后续元素块不被破坏
+      if (part.kind !== 'element') {
+        // 单个超长用户文本/路径块放不下时跳过它，保留后续元素块不被破坏
         continue;
       }
       // 元素块整体放不下时停止，保证不产生孤立标题行
@@ -128,11 +145,20 @@ export function buildPromptText(
  * 让接收提示词的 AI 知道元素位于哪个页面。
  * 普通模式保持空行分隔；简洁模式压缩为单行分隔且去除空行。
  */
+export interface CopyTextOptions {
+  /** 是否自动在开头附加页面路径；输入框内已手动插入路径标签时由调用方关闭，避免重复 */
+  includePagePath?: boolean;
+}
+
 export function buildCopyText(
   promptText: string,
   pagePath: string,
   mode: CopyMode = 'normal',
+  options: CopyTextOptions = {},
 ): string {
+  if (options.includePagePath === false) {
+    return mode === 'compact' ? compactOutputText(promptText) : promptText;
+  }
   if (mode === 'compact') {
     return compactOutputText(`页面路径: ${pagePath}\n${promptText}`);
   }
@@ -198,6 +224,18 @@ function walkJson(node: JSONContent, visit: (node: JSONContent) => void): void {
       walkJson(child, visit);
     }
   }
+}
+
+/** 判断文档中是否包含有效的页面路径标签（用于避免复制时重复附带开头路径行） */
+export function hasPagePathTag(doc: JSONContent | null | undefined): boolean {
+  if (!doc) return false;
+  let found = false;
+  walkJson(doc, (node) => {
+    if (!found && readPagePath(node)) {
+      found = true;
+    }
+  });
+  return found;
 }
 
 /** 收集文档中所有元素块的 blockId（供控制器同步已选元素蒙版与防重选状态） */

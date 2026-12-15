@@ -15,6 +15,12 @@ const schema = new Schema({
       atom: true,
       attrs: { blockId: { default: null }, snapshot: { default: null } },
     },
+    pagePathTag: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      attrs: { path: { default: '' } },
+    },
   },
 });
 
@@ -24,6 +30,16 @@ function createState(nodes: ProseMirrorNode[], cursorAtEnd = true) {
   if (!cursorAtEnd) return state;
   const endPos = TextSelection.atEnd(state.doc).from;
   return state.apply(state.tr.setSelection(TextSelection.create(state.doc, endPos)));
+}
+
+function getPagePathTags(doc: ProseMirrorNode): string[] {
+  const paths: string[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === 'pagePathTag') {
+      paths.push(String(node.attrs.path));
+    }
+  });
+  return paths;
 }
 
 function getElementBlockIds(doc: ProseMirrorNode): string[] {
@@ -108,6 +124,29 @@ describe('ImeAnchor 锚点不变量与 IME 防覆盖卫士', () => {
 
     const next = state.apply(state.tr.delete(1, 2));
     expect(getElementBlockIds(next.doc)).toEqual([]);
+  });
+
+  it('页面路径标签同样具备锚点不变量：零宽空格被删后自动补回', () => {
+    const pathTag = schema.node('pagePathTag', { path: '/orders?tab=1' });
+    const state = createState([pathTag, schema.text(ZERO_WIDTH_SPACE)]);
+    const next = state.apply(state.tr.delete(2, 3));
+    const paragraph = next.doc.child(0);
+    expect(paragraph.childCount).toBe(2);
+    expect(paragraph.child(1).isText).toBe(true);
+    expect(paragraph.child(1).text).toBe(ZERO_WIDTH_SPACE);
+    expect(getPagePathTags(next.doc)).toEqual(['/orders?tab=1']);
+  });
+
+  it('折叠选区下 IME 组合事务误覆盖页面路径标签时自动恢复并保留中文', () => {
+    const pathTag = schema.node('pagePathTag', { path: '/orders?tab=1' });
+    const state = createState([pathTag, schema.text(ZERO_WIDTH_SPACE)]);
+    const badCompositionTr = state.tr
+      .replaceWith(1, 3, schema.text('改一下'))
+      .setMeta('composition', 1);
+    const next = state.apply(badCompositionTr);
+    expect(getPagePathTags(next.doc)).toEqual(['/orders?tab=1']);
+    expect(next.doc.child(0).child(0).type.name).toBe('pagePathTag');
+    expect(next.doc.textContent.replaceAll(ZERO_WIDTH_SPACE, '')).toBe('改一下');
   });
 
   it('全选（非空选区）后用中文输入法替换内容时尊重标准全选覆盖语义', () => {

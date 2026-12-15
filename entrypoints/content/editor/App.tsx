@@ -135,7 +135,7 @@ export function App({ controller }: { controller: AppController }) {
   const handleDragStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('button, a, input, textarea, select, .ProseMirror')) {
+    if (target?.closest('button, a, input, textarea, select, .ProseMirror, [data-vpb-page-path-row]')) {
       return;
     }
 
@@ -195,6 +195,7 @@ export function App({ controller }: { controller: AppController }) {
 
   // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整
   const maxCapsuleHeight = Math.max(Math.round(viewportHeight * 0.85), EDITOR_MIN_HEIGHT);
+  // contentHeight 由 EditorWindow 测量：编辑区高度 + 底部页面路径行高度
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;
   const capsuleHeight = clamp(contentBasedHeight, EDITOR_MIN_HEIGHT, maxCapsuleHeight);
 

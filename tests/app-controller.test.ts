@@ -25,6 +25,12 @@ const testSchema = new Schema({
       atom: true,
       attrs: { blockId: { default: null }, snapshot: { default: null } },
     },
+    pagePathTag: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      attrs: { path: { default: '' } },
+    },
   },
 });
 
@@ -557,6 +563,87 @@ describe('AppController 元素插入与聚焦', () => {
     }
   });
 
+  it('insertPagePath 追加页面路径标签、带输入法锚点、移动光标并保持聚焦', () => {
+    vi.useFakeTimers();
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders?tab=1',
+    });
+    const { editor, calls, view, commands } = createEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      vi.advanceTimersByTime(0);
+      commands.focus.mockClear();
+      view.focus.mockClear();
+      calls.length = 0;
+
+      expect(controller.insertPagePath()).toBe(true);
+
+      const expectedEnd = TextSelection.atEnd(editor.state.doc).from;
+      expect(calls[0]).toMatchObject({
+        type: 'insertContentAt',
+        args: [
+          expectedEnd,
+          [
+            { type: 'pagePathTag', attrs: { path: '/orders?tab=1' } },
+            { type: 'text', text: ZERO_WIDTH_SPACE },
+          ],
+          { updateSelection: false },
+        ],
+      });
+      expect(calls[1]).toMatchObject({
+        type: 'setTextSelection',
+        args: [expectedEnd + 2],
+      });
+
+      vi.advanceTimersByTime(0);
+      expect(commands.focus).toHaveBeenCalledWith(null, { scrollIntoView: false });
+      expect(view.focus).toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('insertPagePath 使用当前页面路径且拒绝空路径', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/settings/profile?tab=avatar',
+    });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      controller.onToast(toast);
+      expect(controller.getCurrentPagePath()).toBe('/settings/profile?tab=avatar');
+
+      expect(controller.insertPagePath()).toBe(true);
+      expect(calls[0]).toMatchObject({
+        type: 'insertContentAt',
+        args: [
+          expect.any(Number),
+          [
+            {
+              type: 'pagePathTag',
+              attrs: { path: '/settings/profile?tab=avatar' },
+            },
+            { type: 'text', text: ZERO_WIDTH_SPACE },
+          ],
+          { updateSelection: false },
+        ],
+      });
+
+      calls.length = 0;
+      expect(controller.insertPagePath('   ')).toBe(false);
+      expect(calls).toHaveLength(0);
+      expect(toast).toHaveBeenCalledWith({ message: '当前页面路径为空', tone: 'error' });
+    } finally {
+      controller.destroy();
+    }
+  });
+
   it('点选元素后通知锚点位置，并在 Ctrl 多选时保持聚焦', () => {
     vi.useFakeTimers();
     const controller = new AppController({ picker: createPickerStub() });
@@ -956,6 +1043,94 @@ describe('选完元素后的原生光标守护', () => {
       expect(controller.insertSnapshot(createSnapshot())).toBe(true);
 
       expect(view.focus).toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+});
+
+describe('页面路径标签与复制去重', () => {
+  function createPathTagDoc(mode: 'normal' | 'compact' | 'normal-doc' = 'normal') {
+    return {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'pagePathTag', attrs: { path: '/orders?tab=1' } },
+            { type: 'text', text: `${ZERO_WIDTH_SPACE}把按钮改为圆角` },
+          ],
+        },
+      ],
+    } as JSONContent;
+  }
+
+  it('已手动插入路径标签时，普通模式不再自动附带开头路径行且只出现一次', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders?tab=1',
+    });
+    const { editor } = createEditorStub(createPathTagDoc());
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.copyText).toBe('/orders?tab=1\n\n把按钮改为圆角');
+      expect(prepared.copyText).not.toContain('页面路径:');
+      expect(prepared.copyText.split('/orders?tab=1')).toHaveLength(2);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('已手动插入路径标签时，简洁模式不再自动附带开头路径行且保持单行紧凑', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders?tab=1',
+      copyMode: 'compact',
+    });
+    const { editor } = createEditorStub(createPathTagDoc());
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.copyText).toBe('/orders?tab=1\n把按钮改为圆角');
+      expect(prepared.copyText).not.toContain('页面路径:');
+      expect(prepared.copyText).not.toContain('\n\n');
+      expect(prepared.copyText.split('/orders?tab=1')).toHaveLength(2);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('仅插入路径标签也可复制，内容为路径文本', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders?tab=1',
+    });
+    const { editor } = createEditorStub({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'pagePathTag', attrs: { path: '/orders?tab=1' } },
+            { type: 'text', text: ZERO_WIDTH_SPACE },
+          ],
+        },
+      ],
+    });
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.copyText).toBe('/orders?tab=1');
     } finally {
       controller.destroy();
     }

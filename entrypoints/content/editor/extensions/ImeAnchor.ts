@@ -15,16 +15,26 @@ interface ElementBlockRecord {
   key: string;
 }
 
-function collectElementBlocks(doc: ProseMirrorNode): ElementBlockRecord[] {
+function isInlineTagNode(node: ProseMirrorNode): boolean {
+  return node.type.name === 'elementBlock' || node.type.name === 'pagePathTag';
+}
+
+function collectInlineTags(doc: ProseMirrorNode): ElementBlockRecord[] {
   const records: ElementBlockRecord[] = [];
   let fallbackIndex = 0;
   doc.descendants((node, pos) => {
-    if (node.type.name !== 'elementBlock') return true;
-    const blockId =
-      typeof node.attrs?.blockId === 'string' && node.attrs.blockId
-        ? node.attrs.blockId
-        : `__anon_${fallbackIndex++}`;
-    records.push({ pos, node, key: blockId });
+    if (!isInlineTagNode(node)) return true;
+    let key: string;
+    if (node.type.name === 'elementBlock') {
+      key =
+        typeof node.attrs?.blockId === 'string' && node.attrs.blockId
+          ? `element:${node.attrs.blockId}`
+          : `element:__anon_${fallbackIndex++}`;
+    } else {
+      const path = typeof node.attrs?.path === 'string' ? node.attrs.path : '';
+      key = `path:${path}:${fallbackIndex++}`;
+    }
+    records.push({ pos, node, key });
     return false;
   });
   return records;
@@ -38,12 +48,12 @@ function collectElementBlocks(doc: ProseMirrorNode): ElementBlockRecord[] {
  *
  * 1. 组合期防覆盖卫士：
  *    当变更前选区为折叠选区（用户只是在输入中文，并未框选标签），且事务处于 IME 组合期
- *    （含 compositionend 后的短时 DOM flush 窗口）时，若文档中原有的 elementBlock 被意外删减，
- *    自动在同一事务链中无损恢复被吞掉的 elementBlock，并保留新上屏的中文在其后。
+ *    （含 compositionend 后的短时 DOM flush 窗口）时，若文档中原有的行内标签（元素标签或
+ *    页面路径标签）被意外删减，自动在同一事务链中无损恢复被吞掉的标签，并保留新上屏的中文在其后。
  *    不影响用户点击叉号删除、普通退格删除、全选覆盖或清空文档。
  *
  * 2. 锚点不变量：
- *    每次文档变更后检查所有 elementBlock，确保每个标签后面都紧跟一个文本节点
+ *    每次文档变更后检查所有行内标签，确保每个标签后面都紧跟一个文本节点
  *    （缺失时补入不可见零宽空格 ZERO_WIDTH_SPACE），防止退格删掉锚点、撤销/重做或
  *    恢复旧存储内容后组合范围失去文本节点依附。
  */
@@ -58,11 +68,11 @@ export function createImeAnchorPlugin(): Plugin {
       handleDOMEvents: {
         compositionstart: (view: EditorView) => {
           composingActive = true;
-          // 若异常情况下选区正好是 elementBlock 的 NodeSelection，立即将光标移到标签后的文本锚点右侧
+          // 若异常情况下选区正好是行内标签的 NodeSelection，立即将光标移到标签后的文本锚点右侧
           const { selection, doc } = view.state;
           if (
             selection instanceof NodeSelection &&
-            selection.node.type.name === 'elementBlock'
+            isInlineTagNode(selection.node)
           ) {
             const afterPos = selection.to;
             const afterNode = doc.resolve(afterPos).nodeAfter;
@@ -100,11 +110,11 @@ export function createImeAnchorPlugin(): Plugin {
       let tr = newState.tr;
       let modified = false;
 
-      // 防护 1：折叠选区下的 IME 组合事务意外删减了 elementBlock 时，立即无损恢复
+      // 防护 1：折叠选区下的 IME 组合事务意外删减了行内标签时，立即无损恢复
       if (isCompositionTx && oldState.selection.empty) {
-        const oldBlocks = collectElementBlocks(oldState.doc);
+        const oldBlocks = collectInlineTags(oldState.doc);
         if (oldBlocks.length > 0) {
-          const newKeys = new Set(collectElementBlocks(newState.doc).map((b) => b.key));
+          const newKeys = new Set(collectInlineTags(newState.doc).map((b) => b.key));
           const missingBlocks = oldBlocks.filter((b) => !newKeys.has(b.key));
 
           if (missingBlocks.length > 0) {
@@ -136,11 +146,11 @@ export function createImeAnchorPlugin(): Plugin {
         }
       }
 
-      // 防护 2：锚点不变量——保证每个 elementBlock 后面都有文本节点
+      // 防护 2：锚点不变量——保证每个行内标签后面都有文本节点
       const docToCheck = tr.doc;
       const missingAnchorPositions: number[] = [];
       docToCheck.descendants((node, pos) => {
-        if (node.type.name !== 'elementBlock') return true;
+        if (!isInlineTagNode(node)) return true;
         const afterPos = pos + node.nodeSize;
         const after = docToCheck.resolve(afterPos).nodeAfter;
         if (after && after.isText) return false;

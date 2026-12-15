@@ -39,6 +39,28 @@ describe('computeAnchoredPosition', () => {
     expect(result.top).toBe(728); // 800 - 64 - 8
   });
 
+  it('高度包含路径行时，原本能放在下方的输入框会翻转或夹紧到视口内', () => {
+    // 元素下方可用 680..792：仅编辑器高度 110 能放下，加入路径行后的 120 必须翻转
+    const target = rect(500, 630, 200, 40);
+    const fitsBelow = computeAnchoredPosition(target, {
+      width: 320,
+      height: 110,
+      viewportWidth: 1280,
+      viewportHeight: 800,
+    });
+    expect(fitsBelow.placement).toBe('below');
+    expect(fitsBelow.top).toBe(680);
+
+    const withPathRow = computeAnchoredPosition(target, {
+      width: 320,
+      height: 120,
+      viewportWidth: 1280,
+      viewportHeight: 800,
+    });
+    expect(withPathRow.placement).toBe('above');
+    expect(withPathRow.bottom).toBe(180);
+  });
+
   it('视口很窄时缩小可用宽度', () => {
     const result = computeAnchoredPosition(rect(10, 10, 20, 20), {
       width: 480,
