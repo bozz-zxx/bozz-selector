@@ -2,7 +2,11 @@ import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
 import { SCREENSHOT_PADDING_PX } from '../core/constants';
 import { buildPromptText, countTextCharacters } from '../core/prompt-builder';
-import { computeCaptureRect, computeThumbnailSize } from '../entrypoints/content/screenshot/capture';
+import {
+  computeCaptureRect,
+  computePixelCrop,
+  computeThumbnailSize,
+} from '../entrypoints/content/screenshot/capture';
 import { getScreenshotDisplaySize } from '../entrypoints/content/editor/components/ScreenshotThumb';
 
 describe('computeCaptureRect', () => {
@@ -38,6 +42,40 @@ describe('computeCaptureRect', () => {
     const rect = { left: 500, top: 500, right: 500, bottom: 500, width: 0, height: 0 };
     const crop = computeCaptureRect(rect, viewport, 0);
     expect(crop).toEqual({ x: 500, y: 500, width: 1, height: 1 });
+  });
+});
+
+describe('computePixelCrop', () => {
+  it('按高 DPI 比例换算截图像素坐标', () => {
+    expect(
+      computePixelCrop(
+        { x: 10, y: 20, width: 100, height: 50 },
+        { x: 2, y: 2 },
+        { width: 1000, height: 800 },
+      ),
+    ).toEqual({ x: 20, y: 40, width: 200, height: 100 });
+  });
+
+  it('边缘取整越界时夹紧宽高，保证不超出图像边界', () => {
+    const crop = computePixelCrop(
+      { x: 995, y: 795, width: 5, height: 5 },
+      { x: 1.5, y: 1.5 },
+      { width: 1500, height: 1200 },
+    );
+    // sx=1493、sy=1193，原始宽高 8 会越界，应夹紧到剩余可裁剪像素
+    expect(crop).toEqual({ x: 1493, y: 1193, width: 7, height: 7 });
+    expect(crop.x + crop.width).toBeLessThanOrEqual(1500);
+    expect(crop.y + crop.height).toBeLessThanOrEqual(1200);
+  });
+
+  it('未知图像尺寸时使用缩放后的裁剪尺寸，且最小为 1', () => {
+    expect(
+      computePixelCrop(
+        { x: 0, y: 0, width: 10, height: 4 },
+        { x: 2, y: 2 },
+        { width: 0, height: 0 },
+      ),
+    ).toEqual({ x: 0, y: 0, width: 20, height: 8 });
   });
 });
 

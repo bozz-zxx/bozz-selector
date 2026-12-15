@@ -1478,6 +1478,26 @@ describe('AppController 清空与截图快捷键', () => {
     }
   });
 
+  it('selecting 且输入框尚未展开时清空快捷键不拦截页面事件，也不清空草稿', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor, calls } = createEditorStub();
+    try {
+      controller.attachEditor(editor);
+      controller.startPicking();
+      expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
+      calls.length = 0;
+
+      const event = pressKeys({ code: 'KeyC', key: 'c', altKey: true, shiftKey: true });
+      expect(event.defaultPrevented).toBe(false);
+      expect(calls.some((call) => call.type === 'clearContent')).toBe(false);
+      expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
+    } finally {
+      controller.destroy();
+    }
+  });
+
   it('默认 Alt+Shift+S 对上一个选中元素截图并加入输入框', async () => {
     const captureScreenshot = vi.fn(async () => ({
       dataUrl: 'data:image/jpeg;base64,BBBB',

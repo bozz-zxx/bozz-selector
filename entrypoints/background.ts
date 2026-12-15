@@ -9,9 +9,9 @@ import type {
 
 export default defineBackground(() => {
   browser.runtime.onMessage.addListener(
-    (message: unknown, _sender, sendResponse: (response: unknown) => void) => {
+    (message: unknown, sender, sendResponse: (response: unknown) => void) => {
       if (isCaptureVisibleTabMessage(message)) {
-        void captureVisibleTab().then(sendResponse);
+        void captureVisibleTab(sender.tab?.windowId).then(sendResponse);
         return true;
       }
       if (!isCommandMessage(message)) return;
@@ -33,9 +33,12 @@ function isCaptureVisibleTabMessage(message: unknown): message is CaptureVisible
 }
 
 /** 截取当前活动标签页的可见区域；裁剪与缩略处理在 content script 中完成 */
-async function captureVisibleTab(): Promise<CaptureVisibleTabResponse> {
+async function captureVisibleTab(windowId?: number): Promise<CaptureVisibleTabResponse> {
   try {
-    const dataUrl = await browser.tabs.captureVisibleTab({ format: 'png' });
+    const dataUrl =
+      typeof windowId === 'number'
+        ? await browser.tabs.captureVisibleTab(windowId, { format: 'png' })
+        : await browser.tabs.captureVisibleTab({ format: 'png' });
     if (!dataUrl) {
       return { ok: false, error: '未能获取当前标签页截图' };
     }

@@ -914,8 +914,9 @@ export class AppController {
     }
 
     if (matchesShortcut(event, this.clearShortcut)) {
-      // 编辑器未打开时不拦截清空快捷键，避免影响页面自身操作
-      if (this.modeValue === 'hidden') return;
+      // 编辑器未打开或从隐藏态进入选择模式、输入框尚未展开时不拦截清空快捷键，
+      // 避免误清空隐藏中的历史草稿或影响页面自身操作
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
       this.consumeShortcutEvent(event);
       this.clear();
     }

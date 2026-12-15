@@ -32,6 +32,16 @@ export interface ThumbnailSize {
   height: number;
 }
 
+export interface PixelScale {
+  x: number;
+  y: number;
+}
+
+export interface ImagePixelSize {
+  width: number;
+  height: number;
+}
+
 export interface ScreenshotCaptureResult {
   dataUrl: string;
   width: number;
@@ -69,6 +79,29 @@ export function computeCaptureRect(
     y: top,
     width: Math.max(1, right - left),
     height: Math.max(1, bottom - top),
+  };
+}
+
+/**
+ * 把 CSS 像素裁剪区域换算为截图像素坐标，并在已知图像尺寸时夹紧宽高，
+ * 避免边缘四舍五入后 sx + sw 超出图像边界。
+ */
+export function computePixelCrop(
+  crop: CropRect,
+  scale: PixelScale,
+  imageSize: ImagePixelSize,
+): CropRect {
+  const sx = Math.max(0, Math.round(crop.x * scale.x));
+  const sy = Math.max(0, Math.round(crop.y * scale.y));
+  const rawWidth = Math.round(crop.width * scale.x);
+  const rawHeight = Math.round(crop.height * scale.y);
+  const maxWidth = imageSize.width > 0 ? Math.max(1, imageSize.width - sx) : rawWidth;
+  const maxHeight = imageSize.height > 0 ? Math.max(1, imageSize.height - sy) : rawHeight;
+  return {
+    x: sx,
+    y: sy,
+    width: Math.max(1, Math.min(maxWidth, rawWidth)),
+    height: Math.max(1, Math.min(maxHeight, rawHeight)),
   };
 }
 
@@ -206,16 +239,12 @@ export async function captureElementScreenshot(
       image.naturalWidth > 0 ? image.naturalWidth / Math.max(viewport.width, 1) : fallbackScale;
     const scaleY =
       image.naturalHeight > 0 ? image.naturalHeight / Math.max(viewport.height, 1) : fallbackScale;
-    const sx = Math.max(0, Math.round(crop.x * scaleX));
-    const sy = Math.max(0, Math.round(crop.y * scaleY));
-    const sw = Math.max(
-      1,
-      Math.min(image.naturalWidth || crop.width * scaleX, Math.round(crop.width * scaleX)),
+    const pixelCrop = computePixelCrop(
+      crop,
+      { x: scaleX, y: scaleY },
+      { width: image.naturalWidth, height: image.naturalHeight },
     );
-    const sh = Math.max(
-      1,
-      Math.min(image.naturalHeight || crop.height * scaleY, Math.round(crop.height * scaleY)),
-    );
+    const { x: sx, y: sy, width: sw, height: sh } = pixelCrop;
 
     const thumbnail = computeThumbnailSize(crop.width, crop.height);
     const canvas = document.createElement('canvas');
