@@ -1,4 +1,5 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
+import { formatPagePathLabel } from '../../../../core/page-path';
 
 /** 页面路径图标：与元素标签的编号/标签名区分，保持黑白极简风格 */
 export function PagePathIcon({ size = 11 }: { size?: number }) {
@@ -27,21 +28,23 @@ export function PagePathIcon({ size = 11 }: { size?: number }) {
  */
 export function PagePathTagView({ node, deleteNode, selected }: NodeViewProps) {
   const path = typeof node.attrs.path === 'string' ? node.attrs.path : '';
+  const label = formatPagePathLabel(path);
 
   return (
     <NodeViewWrapper
       as="span"
       contentEditable={false}
       className={[
-        'vpb-page-path-tag group relative mx-1 my-0.5 inline-flex max-w-[220px] select-none items-center gap-1 rounded-md border border-dashed border-[#0f1419]/45 bg-white px-1.5 py-[3px] align-middle font-mono text-[11px] leading-none text-[#0f1419]',
+        'vpb-page-path-tag group relative mx-1 my-0.5 inline-flex max-w-[170px] select-none items-center gap-1 rounded-md border border-dashed border-[#0f1419]/45 bg-white px-1.5 py-[3px] align-middle font-mono text-[11px] leading-none text-[#0f1419]',
         selected ? 'ring-1 ring-[#0f1419]/60' : '',
       ].join(' ')}
       title={path ? `页面路径: ${path}` : '页面路径'}
+      aria-label={path ? `页面路径: ${path}` : '页面路径'}
       data-page-path-tag=""
       data-path={path}
     >
       <PagePathIcon />
-      <span className="min-w-0 truncate whitespace-nowrap">{path || '/'}</span>
+      <span className="min-w-0 truncate whitespace-nowrap">{label}</span>
       <button
         type="button"
         title="删除页面路径引用"
