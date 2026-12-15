@@ -12,8 +12,8 @@ import type {
 } from './types';
 
 export const STORAGE_KEYS = {
-  // v6：适配较大行高与标签安全留白（320×64），避免沿用旧版尺寸
-  windowState: 'vpb:window-state:v6',
+  // v7：适配双行输入区与底部工具栏（360×102），避免沿用旧版窗口尺寸
+  windowState: 'vpb:window-state:v7',
   // v1：全局的元素选择快捷键配置
   shortcut: 'vpb:shortcut:v1',
   // v1：全局的范围选择（拖拽框选）快捷键配置

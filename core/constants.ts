@@ -2,17 +2,17 @@ import type { EditorWindowState } from './types';
 
 export const PRODUCT_NAME = 'bozz-selector';
 
-/** 编辑器默认尺寸（px），小巧紧凑的圆角矩形输入框 */
-export const EDITOR_DEFAULT_WIDTH = 320;
-export const EDITOR_DEFAULT_HEIGHT = 64;
+/** 编辑器默认尺寸（px）：宽敞正文输入区 + 紧凑底部工具栏 */
+export const EDITOR_DEFAULT_WIDTH = 360;
+export const EDITOR_DEFAULT_HEIGHT = 102;
 /** 固定圆角（px）：矩形外观，不随高度变化 */
 export const EDITOR_CORNER_RADIUS = 12;
 /** 折叠后的窗口高度（px，保留常量以兼容旧存储结构） */
 export const EDITOR_COLLAPSED_HEIGHT = 44;
-/** 编辑器最小高度（px，含顶部三道横杠拖动栏与较大行高余量） */
-export const EDITOR_MIN_HEIGHT = 64;
-/** 顶部拖动栏（14px）与编辑区上下安全留白总和（px），用于动态高度计算 */
-export const EDITOR_CONTENT_VERTICAL_PADDING = 28;
+/** 编辑器最小高度（px，含顶部拖动栏、正文输入区与底部工具栏） */
+export const EDITOR_MIN_HEIGHT = 102;
+/** 顶部拖动栏（14px）与外框上下边框（2px）总和（px），用于动态高度计算 */
+export const EDITOR_CONTENT_VERTICAL_PADDING = 16;
 /** 悬浮状态条高度（px） */
 export const EDITOR_STATUS_STRIP_HEIGHT = 24;
 /** 距离视口底部的默认距离（px） */
@@ -42,6 +42,12 @@ export const MAX_PROMPT_LENGTH = 60000;
 
 /** 范围选择模式的最小拖拽位移（px）：低于该值视为误点，不触发框选 */
 export const AREA_SELECT_DRAG_THRESHOLD = 4;
+/** 范围选择拖拽时触发边缘自动滚动的视口边缘感应区（px） */
+export const AREA_SELECT_AUTOSCROLL_EDGE = 48;
+/** 边缘自动滚动的最小速度（px/帧） */
+export const AREA_SELECT_AUTOSCROLL_MIN_SPEED = 4;
+/** 边缘自动滚动的最大速度（px/帧） */
+export const AREA_SELECT_AUTOSCROLL_MAX_SPEED = 22;
 
 /** 元素截图四周额外包含的上下文边距（px） */
 export const SCREENSHOT_PADDING_PX = 24;

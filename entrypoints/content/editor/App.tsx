@@ -42,7 +42,7 @@ export function App({ controller }: { controller: AppController }) {
 
   const [windowState, setWindowState] = useState<EditorWindowState>(DEFAULT_WINDOW_STATE);
   const [windowStateLoaded, setWindowStateLoaded] = useState(false);
-  const [contentHeight, setContentHeight] = useState(36);
+  const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(() => window.innerHeight);
   const [toast, setToast] = useState<ToastState | null>(null);
   /** 选择元素后的自动定位；为空时回退到保存位置或默认底部居中 */
@@ -195,7 +195,7 @@ export function App({ controller }: { controller: AppController }) {
 
   // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整
   const maxCapsuleHeight = Math.max(Math.round(viewportHeight * 0.85), EDITOR_MIN_HEIGHT);
-  // contentHeight 由 EditorWindow 测量：编辑区高度 + 底部页面路径行高度
+  // contentHeight 由 EditorWindow 测量：正文输入区高度 + 底部工具栏高度
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;
   const capsuleHeight = clamp(contentBasedHeight, EDITOR_MIN_HEIGHT, maxCapsuleHeight);
 

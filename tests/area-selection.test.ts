@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   collectAreaCandidates,
+  computeAutoScrollSpeed,
   dedupeInDocumentOrder,
   filterTopLevelElements,
   normalizeSelectionRect,
@@ -72,6 +73,24 @@ describe('矩形基础判定', () => {
   it('rectContains 容忍亚像素误差，超出边界不包含', () => {
     expect(rectContains(rect(0, 0, 100, 100), rect(0.4, 0.2, 99.8, 99.6))).toBe(true);
     expect(rectContains(rect(0, 0, 100, 100), rect(-1, 0, 100, 100))).toBe(false);
+  });
+});
+
+describe('边缘自动滚动速度计算', () => {
+  it('中间安全区为 0，靠近顶部/左侧为负，靠近底部/右侧为正，越靠边越快', () => {
+    expect(computeAutoScrollSpeed(400, 768)).toBe(0);
+    expect(computeAutoScrollSpeed(48, 768)).toBe(-4);
+    expect(computeAutoScrollSpeed(24, 768)).toBe(-13);
+    expect(computeAutoScrollSpeed(0, 768)).toBe(-22);
+    expect(computeAutoScrollSpeed(-30, 768)).toBe(-22);
+    expect(computeAutoScrollSpeed(720, 768)).toBe(4);
+    expect(computeAutoScrollSpeed(744, 768)).toBe(13);
+    expect(computeAutoScrollSpeed(768, 768)).toBe(22);
+    expect(computeAutoScrollSpeed(900, 768)).toBe(22);
+    // 横向使用同一函数，边界基于对应视口长度
+    expect(computeAutoScrollSpeed(400, 1024)).toBe(0);
+    expect(computeAutoScrollSpeed(10, 1024)).toBeLessThan(0);
+    expect(computeAutoScrollSpeed(1014, 1024)).toBeGreaterThan(0);
   });
 });
 
@@ -300,6 +319,32 @@ describe('框选命中与层级过滤', () => {
       // 普通元素不受影响
       expect(candidateIds).not.toContain('body');
     });
+  });
+
+  it('scrollOffset 将候选矩形平移为文档坐标，跨滚屏仍能选中已滚出视口上方的元素', () => {
+    document.body.innerHTML = `
+      <article id="above">上方卡片</article>
+      <article id="current">当前卡片</article>
+    `;
+    // 页面已向下滚动 800px：above 的真实视口 top 为负（已滚出视口上方）
+    setRect(document.getElementById('above')!, 100, -300, 300, 200);
+    setRect(document.getElementById('current')!, 100, 100, 300, 100);
+
+    const candidates = collectAreaCandidates({
+      doc: document,
+      viewport: VIEWPORT,
+      scrollOffset: { x: 0, y: 800 },
+    });
+    const above = candidates.find((candidate) => candidate.element.id === 'above');
+    expect(above?.rect).toEqual({ left: 100, top: 500, right: 400, bottom: 700 });
+    // 视口尺寸判定不受坐标平移影响：普通卡片仍被保留
+    expect(ids(candidates.map((candidate) => candidate.element))).toEqual(['above', 'current']);
+
+    // 文档坐标选区涵盖滚出视口上方的 above 与当前视口内的 current
+    const selection = rect(50, 450, 450, 1050);
+    expect(
+      ids(selectAreaElementsFromCandidates(candidates, selection, 'top-level')),
+    ).toEqual(['above', 'current']);
   });
 
   it('filterTopLevelElements 与 dedupeInDocumentOrder 去重并保持 DOM 顺序', () => {
