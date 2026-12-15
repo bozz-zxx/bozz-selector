@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
@@ -17,6 +17,7 @@ import {
 } from '../../core/shortcut';
 import { loadCopyMode, loadShortcutConfig, saveCopyMode, saveShortcutConfig } from '../../core/storage';
 import type { CopyMode, ShortcutConfig } from '../../core/types';
+import { buildCopyModeExamples } from './copy-mode-example';
 
 type FeedbackTone = 'success' | 'error' | 'info';
 
@@ -25,21 +26,27 @@ const COPY_MODE_OPTIONS: Array<{
   title: string;
   hint?: string;
   description: string;
+  features: string[];
 }> = [
   {
     value: 'normal',
     title: '普通模式',
     hint: '默认',
     description:
-      '页面路径 + HTML 元素（保持默认层级截断）+ 紧凑 CSS，适合精确排查和修改样式。',
+      '页面路径 + 完整多层 HTML（保持默认层级截断）+ 单行紧凑 CSS，适合精确排查和修改样式。',
+    features: ['含路径', '默认 HTML', '紧凑 CSS'],
   },
   {
     value: 'compact',
     title: '简洁模式',
+    hint: '推荐',
     description:
-      '页面路径 + 压缩 HTML（去除 CSS、仅保留一层子元素并去掉换行），更省 Token。',
+      '页面路径 + 仅保留一层闭合 HTML（深层用 … 省略）+ 去除 CSS 与空行，更省 Token。',
+    features: ['去除 CSS', '仅保留一层子元素', '省 Token'],
   },
 ];
+
+const CARD_SHADOW = 'shadow-[0_1px_4px_rgba(15,20,25,0.04)]';
 
 interface Feedback {
   tone: FeedbackTone;
@@ -74,6 +81,11 @@ export function App() {
   const [copyMode, setCopyMode] = useState<CopyMode>(DEFAULT_COPY_MODE);
   const [modeSaving, setModeSaving] = useState(false);
   const [modeFeedback, setModeFeedback] = useState<Feedback | null>(null);
+  const modeButtonRefs = useRef<Record<CopyMode, HTMLButtonElement | null>>({
+    normal: null,
+    compact: null,
+  });
+  const examples = useMemo(() => buildCopyModeExamples(), []);
 
   // 读取已保存的快捷键与复制模式；缺失或非法时回退默认值
   useEffect(() => {
@@ -110,6 +122,27 @@ export function App() {
       setModeFeedback({ tone: 'error', message: '保存失败，请重试。' });
     }
   }, [copyMode, modeSaving]);
+
+  const handleModeKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: CopyMode,
+  ): void => {
+    const isNextKey = event.key === 'ArrowRight' || event.key === 'ArrowDown';
+    const isPrevKey = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+    if (!isNextKey && !isPrevKey) return;
+    event.preventDefault();
+    if (!loaded || modeSaving) return;
+    const currentIndex = COPY_MODE_OPTIONS.findIndex((option) => option.value === current);
+    if (currentIndex < 0) return;
+    const step = isNextKey ? 1 : -1;
+    const nextOption =
+      COPY_MODE_OPTIONS[
+        (currentIndex + step + COPY_MODE_OPTIONS.length) % COPY_MODE_OPTIONS.length
+      ];
+    if (!nextOption) return;
+    modeButtonRefs.current[nextOption.value]?.focus();
+    void changeCopyMode(nextOption.value);
+  };
 
   const commitShortcut = useCallback(
     async (candidate: ShortcutConfig, successMessage?: string): Promise<void> => {
@@ -231,29 +264,60 @@ export function App() {
     );
   };
 
+  const currentCopyModeTitle =
+    COPY_MODE_OPTIONS.find((option) => option.value === copyMode)?.title ?? copyMode;
+  const currentShortcutLabel = formatShortcut(saved, isMac);
+
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col px-6 py-10 font-sans text-[#0f1419]">
-      {/* 顶部标题栏：白底主色风格 */}
-      <header className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <BrandLogoBadge size={32} />
-          <div>
-            <h1 className="text-[16px] font-semibold leading-tight tracking-tight text-[#0f1419]">
-              {PRODUCT_NAME}
-            </h1>
-            <p className="mt-0.5 text-[12px] text-[#536471]">设置</p>
+    <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-4 px-4 py-6 font-sans text-[#0f1419] sm:px-6 lg:px-8 lg:py-8">
+      {/* 顶部标题栏：品牌、说明与当前生效状态概览 */}
+      <header
+        className={`flex flex-col gap-4 rounded-2xl border border-[#eff3f4] bg-white px-5 py-4 md:flex-row md:items-center md:justify-between ${CARD_SHADOW}`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <BrandLogoBadge size={40} />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-[18px] font-semibold leading-tight tracking-tight text-[#0f1419]">
+                {PRODUCT_NAME}
+              </h1>
+              <span className="rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-2 py-0.5 text-[11px] font-medium text-[#536471]">
+                设置
+              </span>
+            </div>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-[#536471]">
+              可视化选择网页元素，组合成可直接交给 AI 的提示词；以下设置保存后立即生效。
+            </p>
           </div>
         </div>
-        <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
-          {version}
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2 md:justify-end">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] font-medium text-[#0f1419]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0f1419]" />
+            复制模式：{currentCopyModeTitle}
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
+            快捷键：
+            <span className="font-mono font-medium text-[#0f1419]">{currentShortcutLabel}</span>
+          </span>
+          <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
+            {version}
+          </span>
+        </div>
       </header>
 
-      {/* 复制模式设置卡片 */}
-      <section className="mt-6 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
+      {/* 区块一：复制模式与真实示例对比 */}
+      <section
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
+      >
         <div className="p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[14px] font-semibold text-[#0f1419]">复制模式</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
+                <CopyIcon />
+              </span>
+              <h2 className="text-[14px] font-semibold text-[#0f1419]">复制模式</h2>
+            </div>
             <span className="text-[11.5px] text-[#536471]">选择即保存</span>
           </div>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
@@ -263,31 +327,53 @@ export function App() {
           <div
             role="radiogroup"
             aria-label="复制模式"
-            className="mt-4 grid gap-2.5 sm:grid-cols-2"
+            className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
           >
             {COPY_MODE_OPTIONS.map((option) => {
               const selected = copyMode === option.value;
+              const locked = !loaded || modeSaving;
               return (
                 <button
                   key={option.value}
                   type="button"
                   role="radio"
                   aria-checked={selected}
-                  disabled={!loaded || modeSaving}
-                  onClick={() => void changeCopyMode(option.value)}
+                  aria-disabled={locked}
+                  tabIndex={selected ? 0 : -1}
+                  disabled={!loaded}
+                  ref={(node) => {
+                    modeButtonRefs.current[option.value] = node;
+                  }}
+                  onClick={() => {
+                    if (locked) return;
+                    void changeCopyMode(option.value);
+                  }}
+                  onKeyDown={(event) => handleModeKeyDown(event, option.value)}
                   className={[
-                    'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    'flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all',
+                    locked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
                     selected
-                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
-                      : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
+                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419,0_6px_18px_rgba(15,20,25,0.06)]'
+                      : locked
+                        ? 'border-[#eff3f4] bg-[#f7f9f9]'
+                        : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
                   ].join(' ')}
                 >
                   <span className="flex w-full items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold text-[#0f1419]">
-                      {option.title}
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13.5px] font-semibold text-[#0f1419]">
+                        {option.title}
+                      </span>
                       {option.hint && (
-                        <span className="ml-1.5 text-[11px] font-normal text-[#536471]">
-                          （{option.hint}）
+                        <span
+                          className={[
+                            'rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                            selected
+                              ? 'bg-[#0f1419]/[0.06] text-[#0f1419]'
+                              : 'border border-[#eff3f4] bg-white text-[#536471]',
+                          ].join(' ')}
+                        >
+                          {option.hint}
                         </span>
                       )}
                     </span>
@@ -299,6 +385,21 @@ export function App() {
                   </span>
                   <span className="text-[12px] leading-relaxed text-[#536471]">
                     {option.description}
+                  </span>
+                  <span className="flex flex-wrap gap-1.5">
+                    {option.features.map((feature) => (
+                      <span
+                        key={feature}
+                        className={[
+                          'rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                          selected
+                            ? 'border-[#0f1419]/15 bg-[#0f1419]/[0.05] text-[#0f1419]'
+                            : 'border-[#eff3f4] bg-white text-[#536471]',
+                        ].join(' ')}
+                      >
+                        {feature}
+                      </span>
+                    ))}
                   </span>
                 </button>
               );
@@ -324,130 +425,335 @@ export function App() {
             </div>
           )}
         </div>
+
+        {/* 选择信息示例：两种模式真实复制文本左右对比 */}
+        <div className="border-t border-[#eff3f4] bg-[#fbfcfc] p-5">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[13.5px] font-semibold text-[#0f1419]">选择信息示例</h3>
+                <span className="rounded-full border border-[#eff3f4] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#536471]">
+                  真实复制文本
+                </span>
+              </div>
+              <p className="mt-1 text-[12px] leading-relaxed text-[#536471]">
+                使用同一组商品卡片元素与修改说明，展示两种模式实际复制到剪贴板的完整内容。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
+                普通 {examples.normal.charCount} 字符
+              </span>
+              <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
+                简洁 {examples.compact.charCount} 字符
+              </span>
+              <span className="rounded-full bg-[#0f1419] px-2.5 py-1 font-mono text-[11px] font-medium text-white">
+                省约 {examples.savedPercent}% 字符
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 items-start gap-3.5 lg:grid-cols-2">
+            {(['normal', 'compact'] as const).map((mode) => {
+              const example = examples[mode];
+              const active = copyMode === mode;
+              const title = mode === 'normal' ? '普通模式复制示例' : '简洁模式复制示例';
+              return (
+                <article
+                  key={mode}
+                  data-copy-mode-example={mode}
+                  data-active={active ? 'true' : 'false'}
+                  aria-label={title}
+                  className={[
+                    'flex min-w-0 flex-col overflow-hidden rounded-xl border transition-colors',
+                    active
+                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419,0_6px_18px_rgba(15,20,25,0.06)]'
+                      : 'border-[#eff3f4] bg-[#f7f9f9]',
+                  ].join(' ')}
+                >
+                  <div
+                    className={[
+                      'flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3',
+                      active ? 'border-[#eff3f4] bg-white' : 'border-[#eff3f4] bg-[#f7f9f9]',
+                    ].join(' ')}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={[
+                            'h-2 w-2 shrink-0 rounded-full',
+                            active ? 'bg-[#0f1419]' : 'bg-[#cfd9de]',
+                          ].join(' ')}
+                        />
+                        <h4 className="text-[12.5px] font-semibold text-[#0f1419]">{title}</h4>
+                      </div>
+                      <p className="mt-1 text-[11.5px] leading-relaxed text-[#536471]">
+                        {mode === 'normal'
+                          ? '页面路径 + 默认 HTML + 单行紧凑 CSS'
+                          : '页面路径 + 一层闭合 HTML，无 CSS / 无空行'}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {active ? (
+                        <span className="rounded-full bg-[#0f1419] px-2.5 py-0.5 text-[10.5px] font-medium text-white">
+                          当前生效
+                        </span>
+                      ) : (
+                        <>
+                          <span className="rounded-full border border-[#cfd9de] bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-[#536471]">
+                            对比参考
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void changeCopyMode(mode)}
+                            disabled={!loaded || modeSaving}
+                            className="h-7 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-2.5 text-[11px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            切换为此模式
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                    <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-0.5 font-mono text-[11px] text-[#536471]">
+                      字符数：{example.charCount}
+                    </span>
+                    {mode === 'compact' ? (
+                      <span className="rounded-full border border-[#0f1419]/15 bg-[#0f1419]/[0.05] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[#0f1419]">
+                        省约 {examples.savedPercent}% 字符
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-0.5 text-[11px] text-[#536471]">
+                        基准
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 pt-3">
+                    <pre
+                      className={[
+                        'm-0 max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded-lg border px-3.5 py-3 font-mono text-[11.5px] leading-[1.65] [overflow-wrap:anywhere]',
+                        active
+                          ? 'border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]'
+                          : 'border-[#eff3f4] bg-white text-[#536471]',
+                      ].join(' ')}
+                    >
+                      {example.text}
+                    </pre>
+
+                    {mode === 'compact' && (
+                      <div
+                        className={[
+                          'mt-3 rounded-lg border border-[#eff3f4] px-3.5 py-3',
+                          active ? 'bg-[#f7f9f9]' : 'bg-white',
+                        ].join(' ')}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11.5px] font-semibold text-[#0f1419]">
+                            精简变化摘要
+                          </p>
+                          <span className="font-mono text-[10.5px] text-[#536471]">
+                            -{examples.savedPercent}%
+                          </span>
+                        </div>
+                        <ul className="mt-2 space-y-1.5 text-[11.5px] leading-relaxed text-[#536471]">
+                          <li className="flex gap-2">
+                            <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#0f1419]/40" />
+                            <span>去除 CSS 样式与内联 style 属性</span>
+                          </li>
+                          <li className="flex gap-2">
+                            <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#0f1419]/40" />
+                            <span>4 层嵌套收拢为 1 层闭合标签，深层用 … 省略</span>
+                          </li>
+                          <li className="flex gap-2">
+                            <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#0f1419]/40" />
+                            <span>
+                              消除空行与多余空白，减少约 {examples.savedPercent}% 字符
+                            </span>
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </div>
       </section>
 
-      {/* 主设置卡片 */}
-      <section className="mt-4 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
+      {/* 区块二：元素选择快捷键（桌面端左右两栏） */}
+      <section
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
+      >
         <div className="p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
+                <KeyboardIcon />
+              </span>
+              <h2 className="text-[14px] font-semibold text-[#0f1419]">元素选择快捷键</h2>
+            </div>
             <span className="text-[11.5px] text-[#536471]">
               默认 {formatShortcut(DEFAULT_SHORTCUT, isMac)}
             </span>
           </div>
-
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
             在任意网页按下快捷键即可直接开始选择元素，选中后再于元素下方展开提示词输入框。
           </p>
 
-          {/* 快捷键显示 / 原地录制框 */}
-          <div
-            className={[
-              'mt-4 flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
-              recording
-                ? 'border-[#0f1419] bg-white'
-                : 'border-[#eff3f4] bg-[#f7f9f9]',
-            ].join(' ')}
-            aria-live="polite"
-          >
-            {recording ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
-                <span className="text-[13px] font-medium text-[#0f1419]">
-                  {recordingPreview || '请直接按下新的快捷键组合…'}
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+            <div className="min-w-0 rounded-xl border border-[#eff3f4] bg-white p-4">
+              {/* 快捷键显示 / 原地录制框 */}
+              <div
+                className={[
+                  'flex min-h-[58px] items-center justify-between rounded-xl border px-4 py-3 transition-colors',
+                  recording
+                    ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419]'
+                    : 'border-[#eff3f4] bg-[#f7f9f9]',
+                ].join(' ')}
+                aria-live="polite"
+              >
+                {recording ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#0f1419]" />
+                    <span className="text-[13px] font-medium text-[#0f1419]">
+                      {recordingPreview || '请直接按下新的快捷键组合…'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {getShortcutParts(saved, isMac).map((part, index) => (
+                      <Fragment key={`${part}-${index}`}>
+                        {index > 0 && <span className="text-xs text-[#536471]">+</span>}
+                        <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
+                          {part}
+                        </kbd>
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+
+                <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
+                  {recording ? 'Esc 取消' : '按下即保存'}
                 </span>
               </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                {getShortcutParts(saved, isMac).map((part, index) => (
-                  <Fragment key={`${part}-${index}`}>
-                    {index > 0 && <span className="text-xs text-[#536471]">+</span>}
-                    <kbd className="rounded-lg border border-[#cfd9de] bg-white px-2.5 py-1 font-mono text-[13px] font-medium text-[#0f1419] shadow-[0_1px_0_#cfd9de]">
-                      {part}
-                    </kbd>
-                  </Fragment>
+
+              {/* 按钮组：黑主按钮 + 白描边次按钮 */}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                {recording ? (
+                  <button
+                    type="button"
+                    onClick={cancelRecording}
+                    className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
+                  >
+                    取消录制
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={startRecording}
+                    disabled={!loaded || saving}
+                    className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    修改快捷键
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleReset()}
+                  disabled={
+                    !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
+                  }
+                  className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  恢复默认
+                </button>
+              </div>
+
+              {feedback && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={[
+                    'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                    feedbackClasses[feedback.tone],
+                  ].join(' ')}
+                >
+                  <span
+                    className={[
+                      'h-1.5 w-1.5 shrink-0 rounded-full',
+                      feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                    ].join(' ')}
+                  />
+                  <span>{feedback.message}</span>
+                </div>
+              )}
+            </div>
+
+            <aside className="min-w-0 rounded-xl border border-[#eff3f4] bg-[#f7f9f9] p-4">
+              <h3 className="text-[12.5px] font-semibold text-[#0f1419]">快捷键生效说明</h3>
+              <ul className="mt-2.5 space-y-2 text-[12px] leading-relaxed text-[#536471]">
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>按下合法组合后立即自动保存，无需额外确认，所有已打开网页即时生效。</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>支持 Ctrl / Alt / Cmd 搭配字母、数字与 F1–F12，至少包含一个修饰键。</span>
+                </li>
+                <li className="flex gap-2">
+                  <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#cfd9de]" />
+                  <span>
+                    配置仅保存在本地{' '}
+                    <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] text-[#0f1419]">
+                      chrome.storage.local
+                    </code>
+                    ，不会上传任何数据。
+                  </span>
+                </li>
+              </ul>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {['Ctrl', 'Alt / Option', 'Cmd / Meta', 'A–Z', '0–9', 'F1–F12'].map((key) => (
+                  <span
+                    key={key}
+                    className="rounded-md border border-[#eff3f4] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#536471]"
+                  >
+                    {key}
+                  </span>
                 ))}
               </div>
-            )}
-
-            <span className="ml-3 shrink-0 text-[11px] text-[#536471]">
-              {recording ? 'Esc 取消' : '按下即保存'}
-            </span>
+            </aside>
           </div>
-
-          {/* 按钮组：黑主按钮 + 白描边次按钮 */}
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            {recording ? (
-              <button
-                type="button"
-                onClick={cancelRecording}
-                className="h-9 cursor-pointer rounded-full border border-[#0f1419] bg-white px-5 text-[13px] font-semibold text-[#0f1419] transition-colors hover:bg-[#0f1419]/[0.06]"
-              >
-                取消录制
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={startRecording}
-                disabled={!loaded || saving}
-                className="h-9 cursor-pointer rounded-full bg-[#0f1419] px-5 text-[13px] font-semibold text-white transition-colors hover:bg-[#272c30] active:bg-[#3e4144] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                修改快捷键
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleReset()}
-              disabled={
-                !loaded || recording || saving || shortcutEquals(saved, DEFAULT_SHORTCUT)
-              }
-              className="h-9 cursor-pointer rounded-full border border-[#cfd9de] bg-white px-5 text-[13px] font-medium text-[#0f1419] transition-colors hover:border-[#b8c4ca] hover:bg-[#0f1419]/[0.05] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              恢复默认
-            </button>
-          </div>
-
-          {feedback && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={[
-                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
-                feedbackClasses[feedback.tone],
-              ].join(' ')}
-            >
-              <span
-                className={[
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  feedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
-                ].join(' ')}
-              />
-              <span>{feedback.message}</span>
-            </div>
-          )}
         </div>
       </section>
 
-      {/* 使用说明分组卡片 */}
-      <section className="mt-4 overflow-hidden rounded-2xl border border-[#eff3f4] bg-white text-[12.5px] leading-relaxed text-[#536471] shadow-[0_1px_4px_rgba(15,20,25,0.04)]">
-        <div className="p-5">
-          <h2 className="text-[13px] font-semibold text-[#0f1419]">使用方式</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-4">
-            <li>按下快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
-            <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
-            <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
-          </ul>
-        </div>
+      {/* 使用说明与限制：桌面端两栏并排 */}
+      <section
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white text-[12px] leading-relaxed text-[#536471] ${CARD_SHADOW}`}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-[#eff3f4]">
+          <div className="p-5">
+            <h2 className="text-[13px] font-semibold text-[#0f1419]">使用方式</h2>
+            <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
+              <li>按下快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
+              <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
+              <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
+            </ul>
+          </div>
 
-        <div className="border-t border-[#eff3f4] p-5">
-          <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-4">
-            <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12。</li>
-            <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
-            <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
-            <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
-          </ul>
+          <div className="border-t border-[#eff3f4] p-5 md:border-t-0">
+            <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
+            <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
+              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12。</li>
+              <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
+              <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
+              <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
+            </ul>
+          </div>
         </div>
 
         <footer className="border-t border-[#eff3f4] bg-[#f7f9f9] px-5 py-2.5 text-[11.5px] text-[#536471]">
@@ -467,4 +773,42 @@ function formatModifierPreview(event: KeyboardEvent, isMac: boolean): string {
   if (parts.length === 0) return '';
   parts.push('…');
   return parts.join(' + ');
+}
+
+function CopyIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+    </svg>
+  );
+}
+
+function KeyboardIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="2" y="5" width="20" height="14" rx="2" />
+      <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8" />
+    </svg>
+  );
 }
