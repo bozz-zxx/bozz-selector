@@ -11,13 +11,19 @@ import type {
   CopyMode,
   ElementSnapshot,
   ExtensionCommand,
+  ScreenshotSnapshot,
   ShortcutConfig,
   ToastMessage,
   ToastTone,
 } from '../../core/types';
+import { createId } from '../../core/utils';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
 import { SelectedOverlayLayer } from './picker/selected-overlay';
+import {
+  captureElementScreenshot,
+  type ScreenshotCaptureResult,
+} from './screenshot/capture';
 
 /** 可替换的选择器接口，便于单元测试注入 stub */
 export interface PickerLike {
@@ -79,6 +85,11 @@ export interface AppControllerOptions {
   copyText?: (text: string) => Promise<boolean>;
   /** 获取当前页面路径（含 query），便于单元测试注入 */
   getPagePath?: () => string;
+  /** 元素截图实现，便于单元测试注入 */
+  captureScreenshot?: (
+    element: Element,
+    options: { pluginRoot?: Element | null },
+  ) => Promise<ScreenshotCaptureResult>;
 }
 
 /** 段落开头是否为第一个行内标签（此时「光标在文档开头」等于「光标跑到第一个标签之前」） */
@@ -86,7 +97,7 @@ function startsWithTagNode(editor: Editor): boolean {
   const firstBlock = editor.state.doc.firstChild;
   const firstInline = firstBlock?.firstChild;
   const name = firstInline?.type.name;
-  return name === 'elementBlock' || name === 'pagePathTag';
+  return name === 'elementBlock' || name === 'pagePathTag' || name === 'screenshotBlock';
 }
 
 /**
@@ -104,6 +115,9 @@ export class AppController {
   private readonly selectedElements = new Map<string, Element>();
   /** 本标签页内曾选过的 blockId -> 页面元素缓存，用于撤销删除标签时恢复蒙版 */
   private readonly knownElements = new Map<string, Element>();
+  /** 最近一次选中的页面元素，供「保存元素截图」按钮与快捷键使用 */
+  private lastPickedElement: Element | null = null;
+  private capturingScreenshot = false;
   private editor: Editor | null = null;
   private pluginHost: Element | null = null;
   private shortcut: ShortcutConfig;
@@ -112,6 +126,10 @@ export class AppController {
   private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
   private readonly getPagePath: () => string;
+  private readonly captureScreenshot: (
+    element: Element,
+    options: { pluginRoot?: Element | null },
+  ) => Promise<ScreenshotCaptureResult>;
   private readonly keydownHandler: (event: KeyboardEvent) => void;
   /** 光标守护窗口截止时间（ms）：窗口内发现原生光标被重置到段落开头就主动纠正 */
   private caretGuardUntil = 0;
@@ -123,6 +141,7 @@ export class AppController {
     this.copyMode = normalizeCopyMode(options.copyMode);
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
+    this.captureScreenshot = options.captureScreenshot ?? captureElementScreenshot;
     this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
     this.picker =
       options.picker ??
@@ -204,6 +223,13 @@ export class AppController {
   getModeSnapshot = (): AppMode => this.modeValue;
 
   getEditorVisibleSnapshot = (): boolean => this.editorVisibleValue;
+
+  /** 是否存在可用于截图的最近选中元素（按钮状态与快照） */
+  hasScreenshotTarget(): boolean {
+    return Boolean(this.lastPickedElement?.isConnected);
+  }
+
+  getHasScreenshotTargetSnapshot = (): boolean => this.hasScreenshotTarget();
 
   onToast = (listener: (toast: ToastMessage) => void): (() => void) => {
     this.toastListeners.add(listener);
@@ -454,6 +480,77 @@ export class AppController {
     });
   }
 
+  /** 把元素截图作为可删除的缩略图标签追加到文档末尾 */
+  insertScreenshot(screenshot: ScreenshotSnapshot): boolean {
+    const inserted = this.appendInlineTagAtEnd({
+      type: 'screenshotBlock',
+      attrs: { blockId: screenshot.id, screenshot },
+    });
+    if (inserted) {
+      this.focusEditorSoon();
+    }
+    return inserted;
+  }
+
+  /** 对最近一次选中的元素截图并以缩略图加入输入框（按钮与快捷键共用） */
+  async captureScreenshotForLastSelected(): Promise<boolean> {
+    const element = this.lastPickedElement;
+    if (!element || !element.isConnected) {
+      if (element) {
+        this.lastPickedElement = null;
+        this.emit();
+      }
+      this.emitToast(
+        element ? '上一个选中的元素已从页面中移除，无法截图' : '请先选择一个页面元素再截图',
+        'info',
+      );
+      return false;
+    }
+    return this.captureElementToEditor(element);
+  }
+
+  private async captureElementToEditor(element: Element): Promise<boolean> {
+    const editor = this.editor;
+    if (!editor || editor.isDestroyed) {
+      this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
+      return false;
+    }
+    if (this.capturingScreenshot) return false;
+    this.capturingScreenshot = true;
+    try {
+      if (!element.isConnected) {
+        throw new Error('目标元素已从页面中移除');
+      }
+      const result = await this.captureScreenshot(element, { pluginRoot: this.pluginHost });
+      const tagName = element.tagName ? element.tagName.toLowerCase() : 'element';
+      const snapshot: ScreenshotSnapshot = {
+        id: createId(),
+        dataUrl: result.dataUrl,
+        width: result.width,
+        height: result.height,
+        tagName,
+        pageUrl: location.href,
+        pageTitle: document.title,
+        timestamp: Date.now(),
+      };
+      if (!this.insertScreenshot(snapshot)) return false;
+      if (this.modeValue === 'hidden') {
+        this.setMode('editing');
+      } else if (!this.editorVisibleValue) {
+        this.editorVisibleValue = true;
+        this.emit();
+      }
+      this.focusEditorSoon();
+      this.emitToast(`已保存 <${tagName}> 元素截图`, 'success');
+      return true;
+    } catch (error) {
+      this.emitToast(error instanceof Error ? error.message : '元素截图失败', 'error');
+      return false;
+    } finally {
+      this.capturingScreenshot = false;
+    }
+  }
+
   /**
    * 点击输入框下方的页面路径标签条时调用：
    * 把当前页面路径作为行内 tag 追加到文档末尾，并保持输入框聚焦。
@@ -520,6 +617,8 @@ export class AppController {
     this.selectedOverlay.destroy();
     this.selectedElements.clear();
     this.knownElements.clear();
+    this.lastPickedElement = null;
+    this.capturingScreenshot = false;
     this.editor = null;
     this.pluginHost = null;
     this.listeners.clear();
@@ -551,6 +650,8 @@ export class AppController {
         this.knownElements.delete(snapshot.id);
       } else {
         this.selectedElements.set(snapshot.id, element);
+        const targetChanged = this.lastPickedElement !== element;
+        this.lastPickedElement = element;
         this.refreshSelectedOverlay();
 
         const revealed = !this.editorVisibleValue;
@@ -564,7 +665,7 @@ export class AppController {
           width: rect.width,
           height: rect.height,
         });
-        if (revealed) {
+        if (revealed || targetChanged) {
           this.emit();
         }
         this.emitToast(`已插入 <${snapshot.tagName}> 元素`, 'success');

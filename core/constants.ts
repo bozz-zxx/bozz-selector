@@ -40,6 +40,12 @@ export const TEXT_MAX_LENGTH = 500;
 /** 导出提示词的最大长度 */
 export const MAX_PROMPT_LENGTH = 60000;
 
+/** 元素截图四周额外包含的上下文边距（px） */
+export const SCREENSHOT_PADDING_PX = 24;
+/** 保存到输入框的截图缩略图最大尺寸（px） */
+export const SCREENSHOT_THUMBNAIL_MAX_WIDTH = 320;
+export const SCREENSHOT_THUMBNAIL_MAX_HEIGHT = 240;
+
 /** 编辑器内容保存防抖（ms） */
 export const SAVE_DEBOUNCE_MS = 400;
 /** 窗口状态保存防抖（ms） */

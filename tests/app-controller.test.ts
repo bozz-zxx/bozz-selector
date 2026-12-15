@@ -31,6 +31,12 @@ const testSchema = new Schema({
       atom: true,
       attrs: { path: { default: '' } },
     },
+    screenshotBlock: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      attrs: { blockId: { default: null }, screenshot: { default: null } },
+    },
   },
 });
 
@@ -1281,6 +1287,153 @@ describe('复制模式切换', () => {
 
       controller.setCopyMode('unknown' as never);
       expect(controller.getCopyMode()).toBe('compact');
+    } finally {
+      controller.destroy();
+    }
+  });
+});
+
+describe('AppController 元素截图', () => {
+  it('未选择元素时截图返回 false 并提示，不写入内容', async () => {
+    const captureScreenshot = vi.fn();
+    const controller = new AppController({
+      picker: createPickerStub(),
+      captureScreenshot,
+    });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      controller.onToast(toast);
+      calls.length = 0;
+
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(false);
+      expect(captureScreenshot).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: '请先选择一个页面元素再截图' }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('选择元素后对最近选中元素截图，并把缩略图节点追加到文档末尾', async () => {
+    const captureScreenshot = vi.fn(async () => ({
+      dataUrl: 'data:image/jpeg;base64,AAAA',
+      width: 160,
+      height: 90,
+    }));
+    const controller = new AppController({ picker: createPickerStub(), captureScreenshot });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      document.body.innerHTML = '<button id="shot-target">截图目标</button>';
+      const button = document.getElementById('shot-target')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+      controller.attachEditor(editor);
+      controller.startPicking();
+      controller.onToast(toast);
+
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+      expect(controller.hasScreenshotTarget()).toBe(true);
+      expect(controller.getHasScreenshotTargetSnapshot()).toBe(true);
+      calls.length = 0;
+
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(true);
+      expect(captureScreenshot).toHaveBeenCalledWith(button, { pluginRoot: null });
+
+      const insertCalls = calls.filter((call) => call.type === 'insertContentAt');
+      expect(insertCalls).toHaveLength(1);
+      const expectedEnd = TextSelection.atEnd(editor.state.doc).from;
+      expect(insertCalls[0]).toMatchObject({
+        args: [
+          expectedEnd,
+          [
+            {
+              type: 'screenshotBlock',
+              attrs: {
+                screenshot: {
+                  dataUrl: 'data:image/jpeg;base64,AAAA',
+                  width: 160,
+                  height: 90,
+                  tagName: 'button',
+                },
+              },
+            },
+            { type: 'text', text: ZERO_WIDTH_SPACE },
+          ],
+          { updateSelection: false },
+        ],
+      });
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: '已保存 <button> 元素截图', tone: 'success' }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('截图失败时给出错误提示且不插入节点', async () => {
+    const captureScreenshot = vi.fn(async () => {
+      throw new Error('无法截取当前标签页');
+    });
+    const controller = new AppController({ picker: createPickerStub(), captureScreenshot });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      document.body.innerHTML = '<div id="shot-fail">目标</div>';
+      const target = document.getElementById('shot-fail')!;
+      target.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 40, bottom: 40, width: 30, height: 20, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+      controller.attachEditor(editor);
+      controller.startPicking();
+      controller.onToast(toast);
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(target, { keepActive: true });
+      calls.length = 0;
+
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(false);
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(0);
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: '无法截取当前标签页', tone: 'error' }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('最近选中元素被移除后禁止截图并清理状态', async () => {
+    const captureScreenshot = vi.fn();
+    const controller = new AppController({ picker: createPickerStub(), captureScreenshot });
+    const { editor } = createEditorStub();
+    try {
+      document.body.innerHTML = '<span id="shot-gone">消失</span>';
+      const target = document.getElementById('shot-gone')!;
+      target.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      controller.attachEditor(editor);
+      controller.startPicking();
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(target, { keepActive: true });
+      target.remove();
+
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(false);
+      expect(captureScreenshot).not.toHaveBeenCalled();
     } finally {
       controller.destroy();
     }

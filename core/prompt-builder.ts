@@ -81,6 +81,10 @@ export function buildPromptText(
         }
         continue;
       }
+      if (node.type === 'screenshotBlock') {
+        // 元素截图仅用于输入框内可视化参考，不进入复制/导出的提示词文本
+        continue;
+      }
       if (node.type === 'hardBreak') {
         buffer += '\n';
         continue;
