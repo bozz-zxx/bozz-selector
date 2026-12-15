@@ -94,6 +94,13 @@ const CARD_SHADOW = 'shadow-[0_1px_4px_rgba(15,20,25,0.04)]';
 
 type ShortcutAction = 'pick' | 'area' | 'clear' | 'screenshot';
 
+type OptionsTabId = 'shortcuts' | 'modes';
+
+const OPTIONS_TABS: Array<{ id: OptionsTabId; label: string; controls: string }> = [
+  { id: 'shortcuts', label: '快捷键设置', controls: 'panel-shortcuts' },
+  { id: 'modes', label: '提示词与选择模式', controls: 'panel-modes' },
+];
+
 interface ShortcutItem {
   id: ShortcutAction;
   title: string;
@@ -180,6 +187,7 @@ export function App() {
     screenshot: { ...DEFAULT_SCREENSHOT_SHORTCUT },
   }));
   const [loaded, setLoaded] = useState(false);
+  const [activeTab, setActiveTab] = useState<OptionsTabId>('shortcuts');
   const [recording, setRecording] = useState<ShortcutAction | null>(null);
   const [recordingPreview, setRecordingPreview] = useState('');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -197,6 +205,10 @@ export function App() {
   const areaScopeButtonRefs = useRef<Record<AreaSelectScope, HTMLButtonElement | null>>({
     'top-level': null,
     all: null,
+  });
+  const tabButtonRefs = useRef<Record<OptionsTabId, HTMLButtonElement | null>>({
+    shortcuts: null,
+    modes: null,
   });
   const examples = useMemo(() => buildCopyModeExamples(), []);
 
@@ -440,6 +452,33 @@ export function App() {
     setFeedback(null);
   };
 
+  const changeTab = (next: OptionsTabId): void => {
+    if (next === activeTab) return;
+    // 切换 Tab 时立即取消快捷键录制，避免键盘监听器继续拦截输入
+    if (recording !== null) {
+      cancelRecording();
+    }
+    setActiveTab(next);
+  };
+
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: OptionsTabId,
+  ): void => {
+    const isNextKey = event.key === 'ArrowRight';
+    const isPrevKey = event.key === 'ArrowLeft';
+    if (!isNextKey && !isPrevKey) return;
+    event.preventDefault();
+    const currentIndex = OPTIONS_TABS.findIndex((tab) => tab.id === current);
+    if (currentIndex < 0) return;
+    const step = isNextKey ? 1 : -1;
+    const nextTab =
+      OPTIONS_TABS[(currentIndex + step + OPTIONS_TABS.length) % OPTIONS_TABS.length];
+    if (!nextTab) return;
+    tabButtonRefs.current[nextTab.id]?.focus();
+    changeTab(nextTab.id);
+  };
+
   const handleReset = async (action: ShortcutAction): Promise<void> => {
     if (saving) return;
     const item = SHORTCUT_ITEMS.find((entry) => entry.id === action);
@@ -484,23 +523,77 @@ export function App() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 md:justify-end">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] font-medium text-[#0f1419]">
+          <button
+            type="button"
+            onClick={() => changeTab('modes')}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] font-medium text-[#0f1419] transition-colors hover:border-[#cfd9de]"
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-[#0f1419]" />
             复制模式：{currentCopyModeTitle}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
+          </button>
+          <button
+            type="button"
+            onClick={() => changeTab('modes')}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471] transition-colors hover:border-[#cfd9de]"
+          >
             框选范围：<span className="font-medium text-[#0f1419]">{currentAreaScopeTitle}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471]">
+          </button>
+          <button
+            type="button"
+            onClick={() => changeTab('shortcuts')}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#eff3f4] bg-[#f7f9f9] px-3 py-1 text-[11.5px] text-[#536471] transition-colors hover:border-[#cfd9de]"
+          >
             快捷键：
             <span className="font-mono font-medium text-[#0f1419]">{shortcutSummary}</span>
-          </span>
+          </button>
           <span className="rounded-full border border-[#eff3f4] bg-white px-2.5 py-1 font-mono text-[11px] text-[#536471]">
             {version}
           </span>
         </div>
       </header>
 
+      {/* 双 Tab 导航：快捷键设置 / 提示词与选择模式 */}
+      <div
+        role="tablist"
+        aria-label="设置分类"
+        className={`flex w-full items-center gap-1 rounded-2xl border border-[#eff3f4] bg-white p-1 sm:w-auto sm:self-start ${CARD_SHADOW}`}
+      >
+        {OPTIONS_TABS.map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              id={`tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-controls={tab.controls}
+              tabIndex={active ? 0 : -1}
+              ref={(node) => {
+                tabButtonRefs.current[tab.id] = node;
+              }}
+              onClick={() => changeTab(tab.id)}
+              onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
+              className={[
+                'flex-1 cursor-pointer rounded-xl px-4 py-2 text-[13px] font-medium transition-colors sm:flex-none',
+                active
+                  ? 'bg-[#0f1419] text-white'
+                  : 'text-[#536471] hover:bg-[#0f1419]/[0.05] hover:text-[#0f1419]',
+              ].join(' ')}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'shortcuts' && (
+        <div
+          role="tabpanel"
+          id="panel-shortcuts"
+          aria-labelledby="tab-shortcuts"
+          className="flex flex-col gap-4"
+        >
       {/* 区块一：快捷键（桌面端左右两栏） */}
       <section
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
@@ -675,142 +768,43 @@ export function App() {
         </div>
       </section>
 
-      {/* 区块二：范围选择（拖拽框选）的元素命中范围 */}
+      {/* 使用说明与限制：精简提示，收拢在快捷键 Tab 底部 */}
       <section
-        data-vpb-area-scope-section=""
-        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white text-[12px] leading-relaxed text-[#536471] ${CARD_SHADOW}`}
       >
-        <div className="p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
-                <AreaScopeIcon />
-              </span>
-              <h2 className="text-[14px] font-semibold text-[#0f1419]">框选元素范围</h2>
-            </div>
-            <span className="text-[11.5px] text-[#536471]">选择即保存</span>
+        <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-[#eff3f4]">
+          <div className="p-4">
+            <h2 className="text-[13px] font-semibold text-[#0f1419]">操作方式</h2>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4">
+              <li>按下元素选择快捷键直接进入选择模式，点击页面元素后在下方展开输入框。</li>
+              <li>按下范围选择快捷键后按住鼠标左键拖拽框选元素；再次按下或按 Esc 退出。</li>
+              <li>输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭。</li>
+            </ul>
           </div>
-          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
-            使用范围选择模式（拖拽框选页面元素）时，决定选区命中的元素以何种层级策略加入输入框。
-          </p>
-
-          <div
-            role="radiogroup"
-            aria-label="框选元素范围"
-            className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
-          >
-            {AREA_SCOPE_OPTIONS.map((option) => {
-              const selected = areaScope === option.value;
-              const locked = !loaded || areaScopeSaving;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-disabled={locked}
-                  tabIndex={selected ? 0 : -1}
-                  disabled={!loaded}
-                  ref={(node) => {
-                    areaScopeButtonRefs.current[option.value] = node;
-                  }}
-                  onClick={() => {
-                    if (locked) return;
-                    void changeAreaScope(option.value);
-                  }}
-                  onKeyDown={(event) => handleAreaScopeKeyDown(event, option.value)}
-                  className={[
-                    'flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all',
-                    locked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
-                    selected
-                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419,0_6px_18px_rgba(15,20,25,0.06)]'
-                      : locked
-                        ? 'border-[#eff3f4] bg-[#f7f9f9]'
-                        : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
-                  ].join(' ')}
-                >
-                  <span className="flex w-full items-center justify-between gap-2">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13.5px] font-semibold text-[#0f1419]">
-                        {option.title}
-                      </span>
-                      {option.hint && (
-                        <span
-                          className={[
-                            'rounded-full px-2 py-0.5 text-[10.5px] font-medium',
-                            selected
-                              ? 'bg-[#0f1419]/[0.06] text-[#0f1419]'
-                              : 'border border-[#eff3f4] bg-white text-[#536471]',
-                          ].join(' ')}
-                        >
-                          {option.hint}
-                        </span>
-                      )}
-                    </span>
-                    {selected && (
-                      <span className="rounded-full bg-[#0f1419] px-2 py-0.5 text-[10.5px] font-medium text-white">
-                        已选
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-[12px] leading-relaxed text-[#536471]">
-                    {option.description}
-                  </span>
-                  <span className="flex flex-wrap gap-1.5">
-                    {option.features.map((feature) => (
-                      <span
-                        key={feature}
-                        className={[
-                          'rounded-md border px-2 py-0.5 text-[11px] font-medium',
-                          selected
-                            ? 'border-[#0f1419]/15 bg-[#0f1419]/[0.05] text-[#0f1419]'
-                            : 'border-[#eff3f4] bg-white text-[#536471]',
-                        ].join(' ')}
-                      >
-                        {feature}
-                      </span>
-                    ))}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="border-t border-[#eff3f4] p-4 md:border-t-0">
+            <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4">
+              <li>至少包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，四个功能不能重复。</li>
+              <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
+              <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
+            </ul>
           </div>
-
-          {areaScope === 'all' && (
-            <div
-              role="note"
-              data-vpb-area-scope-tip=""
-              className="mt-4 flex items-start gap-2 rounded-xl border border-[#0f1419]/25 bg-[#f7f9f9] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#0f1419]"
-            >
-              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#0f1419]" />
-              <span>
-                选择包含所有元素可能会选中过多冗余元素（建议多数场景使用“仅包含父元素”）。
-              </span>
-            </div>
-          )}
-
-          {areaScopeFeedback && (
-            <div
-              role="status"
-              aria-live="polite"
-              className={[
-                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
-                feedbackClasses[areaScopeFeedback.tone],
-              ].join(' ')}
-            >
-              <span
-                className={[
-                  'h-1.5 w-1.5 shrink-0 rounded-full',
-                  areaScopeFeedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
-                ].join(' ')}
-              />
-              <span>{areaScopeFeedback.message}</span>
-            </div>
-          )}
         </div>
+        <footer className="border-t border-[#eff3f4] bg-[#f7f9f9] px-4 py-2 text-[11.5px] text-[#536471]">
+          快捷键与提示词模式仅保存在本地浏览器（chrome.storage.local），不会上传任何数据。
+        </footer>
       </section>
+        </div>
+      )}
 
-      {/* 区块三：复制模式与真实示例对比 */}
+      {activeTab === 'modes' && (
+        <div
+          role="tabpanel"
+          id="panel-modes"
+          aria-labelledby="tab-modes"
+          className="flex flex-col gap-4"
+        >
+      {/* 复制模式与真实示例对比 */}
       <section
         data-vpb-copy-mode-section=""
         className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
@@ -1089,37 +1083,142 @@ export function App() {
         </div>
       </section>
 
-      {/* 使用说明与限制：桌面端两栏并排 */}
+      {/* 区块二：范围选择（拖拽框选）的元素命中范围 */}
       <section
-        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white text-[12px] leading-relaxed text-[#536471] ${CARD_SHADOW}`}
+        data-vpb-area-scope-section=""
+        className={`overflow-hidden rounded-2xl border border-[#eff3f4] bg-white ${CARD_SHADOW}`}
       >
-        <div className="grid grid-cols-1 md:grid-cols-2 md:divide-x md:divide-[#eff3f4]">
-          <div className="p-5">
-            <h2 className="text-[13px] font-semibold text-[#0f1419]">使用方式</h2>
-            <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
-              <li>按下元素选择快捷键直接进入选择模式（不弹出空输入框），点击页面元素后再在元素下方展开输入框。</li>
-              <li>按下范围选择快捷键进入拖拽框选模式，按住鼠标左键拖拽框选元素，松手后批量加入输入框；再次按下或按 Esc 退出。</li>
-              <li>默认 Alt + Shift + C 清空输入框内容，Alt + Shift + S 对上一个选中的元素截图并插入缩略图，均可在上方自定义。</li>
-              <li>进入选择模式后可直接连续点击多个元素，不会自动退出；点击退出按钮或按 Esc 退出选择。</li>
-              <li>在输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭输入框。</li>
-            </ul>
+        <div className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#eff3f4] bg-[#f7f9f9] text-[#0f1419]">
+                <AreaScopeIcon />
+              </span>
+              <h2 className="text-[14px] font-semibold text-[#0f1419]">框选元素范围</h2>
+            </div>
+            <span className="text-[11.5px] text-[#536471]">选择即保存</span>
+          </div>
+          <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
+            使用范围选择模式（拖拽框选页面元素）时，决定选区命中的元素以何种层级策略加入输入框。
+          </p>
+
+          <div
+            role="radiogroup"
+            aria-label="框选元素范围"
+            className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
+          >
+            {AREA_SCOPE_OPTIONS.map((option) => {
+              const selected = areaScope === option.value;
+              const locked = !loaded || areaScopeSaving;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-disabled={locked}
+                  tabIndex={selected ? 0 : -1}
+                  disabled={!loaded}
+                  ref={(node) => {
+                    areaScopeButtonRefs.current[option.value] = node;
+                  }}
+                  onClick={() => {
+                    if (locked) return;
+                    void changeAreaScope(option.value);
+                  }}
+                  onKeyDown={(event) => handleAreaScopeKeyDown(event, option.value)}
+                  className={[
+                    'flex flex-col items-start gap-2.5 rounded-xl border p-4 text-left transition-all',
+                    locked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+                    selected
+                      ? 'border-[#0f1419] bg-white shadow-[0_0_0_1px_#0f1419,0_6px_18px_rgba(15,20,25,0.06)]'
+                      : locked
+                        ? 'border-[#eff3f4] bg-[#f7f9f9]'
+                        : 'border-[#eff3f4] bg-[#f7f9f9] hover:border-[#cfd9de] hover:bg-white',
+                  ].join(' ')}
+                >
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-[13.5px] font-semibold text-[#0f1419]">
+                        {option.title}
+                      </span>
+                      {option.hint && (
+                        <span
+                          className={[
+                            'rounded-full px-2 py-0.5 text-[10.5px] font-medium',
+                            selected
+                              ? 'bg-[#0f1419]/[0.06] text-[#0f1419]'
+                              : 'border border-[#eff3f4] bg-white text-[#536471]',
+                          ].join(' ')}
+                        >
+                          {option.hint}
+                        </span>
+                      )}
+                    </span>
+                    {selected && (
+                      <span className="rounded-full bg-[#0f1419] px-2 py-0.5 text-[10.5px] font-medium text-white">
+                        已选
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[12px] leading-relaxed text-[#536471]">
+                    {option.description}
+                  </span>
+                  <span className="flex flex-wrap gap-1.5">
+                    {option.features.map((feature) => (
+                      <span
+                        key={feature}
+                        className={[
+                          'rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                          selected
+                            ? 'border-[#0f1419]/15 bg-[#0f1419]/[0.05] text-[#0f1419]'
+                            : 'border-[#eff3f4] bg-white text-[#536471]',
+                        ].join(' ')}
+                      >
+                        {feature}
+                      </span>
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="border-t border-[#eff3f4] p-5 md:border-t-0">
-            <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
-            <ul className="mt-2.5 list-disc space-y-1.5 pl-4">
-              <li>快捷键至少需包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，四个功能不能使用相同组合。</li>
-              <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
-              <li>浏览器保留组合（如 Ctrl + W / T / N）与常用编辑组合（Ctrl + C / V / Z 等）无法设为插件快捷键。</li>
-              <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
-            </ul>
-          </div>
+          {areaScope === 'all' && (
+            <div
+              role="note"
+              data-vpb-area-scope-tip=""
+              className="mt-4 flex items-start gap-2 rounded-xl border border-[#0f1419]/25 bg-[#f7f9f9] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#0f1419]"
+            >
+              <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#0f1419]" />
+              <span>
+                选择包含所有元素可能会选中过多冗余元素（建议多数场景使用“仅包含父元素”）。
+              </span>
+            </div>
+          )}
+
+          {areaScopeFeedback && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={[
+                'mt-4 flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-relaxed',
+                feedbackClasses[areaScopeFeedback.tone],
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  areaScopeFeedback.tone === 'error' ? 'bg-[#0f1419]' : 'bg-[#536471]',
+                ].join(' ')}
+              />
+              <span>{areaScopeFeedback.message}</span>
+            </div>
+          )}
         </div>
-
-        <footer className="border-t border-[#eff3f4] bg-[#f7f9f9] px-5 py-2.5 text-[11.5px] text-[#536471]">
-          快捷键与复制模式仅保存在本地浏览器（chrome.storage.local），不会上传任何数据。
-        </footer>
       </section>
+        </div>
+      )}
     </main>
   );
 }

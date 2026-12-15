@@ -56,6 +56,12 @@ async function renderApp(): Promise<{
     root.render(React.createElement(App));
   });
   await flush();
+  const modesTab = container.querySelector<HTMLButtonElement>('#tab-modes');
+  expect(modesTab).not.toBeNull();
+  await act(async () => {
+    modesTab?.click();
+  });
+  await flush();
   return { container, root };
 }
 

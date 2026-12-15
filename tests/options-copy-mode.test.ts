@@ -58,6 +58,15 @@ function getCopyModeRadios(container: HTMLElement): HTMLButtonElement[] {
   );
 }
 
+async function openModesTab(container: HTMLElement): Promise<void> {
+  const tab = container.querySelector<HTMLButtonElement>('#tab-modes');
+  expect(tab).not.toBeNull();
+  await act(async () => {
+    tab?.click();
+  });
+  await flush();
+}
+
 describe('设置页复制模式选择', () => {
   it('默认选中简洁模式并展示详细/简洁两种模式的差异说明', async () => {
     const container = document.createElement('div');
@@ -68,6 +77,7 @@ describe('设置页复制模式选择', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
 
     const radios = Array.from(getCopyModeRadios(container));
     expect(radios).toHaveLength(2);
@@ -103,6 +113,7 @@ describe('设置页复制模式选择', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
 
     const radios = Array.from(getCopyModeRadios(container));
     await act(async () => {
@@ -140,6 +151,7 @@ describe('设置页复制模式选择', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
 
     const radios = Array.from(getCopyModeRadios(container));
     expect(radios[0]?.getAttribute('aria-checked')).toBe('false');
@@ -162,6 +174,7 @@ describe('设置页复制模式选择', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
 
     const radios = Array.from(getCopyModeRadios(container));
     expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
@@ -182,6 +195,7 @@ describe('设置页复制模式选择', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
 
     const radios = Array.from(getCopyModeRadios(container));
     await act(async () => {
@@ -212,6 +226,7 @@ describe('设置页复制模式示例对比区', () => {
       root.render(React.createElement(App));
     });
     await flush();
+    await openModesTab(container);
     return { container, root };
   }
 
@@ -313,26 +328,17 @@ describe('设置页复制模式示例对比区', () => {
     });
   });
 
-  it('元素选择快捷键区块渲染在复制模式区块之前，示例 pre 具备限高滚动样式', async () => {
+  it('复制模式位于提示词与选择模式 Tab，且示例 pre 具备限高滚动样式', async () => {
     const { container, root } = await renderApp();
 
+    expect(container.querySelector('#panel-modes')).not.toBeNull();
+    expect(container.querySelector('#panel-shortcuts')).toBeNull();
     const headings = Array.from(container.querySelectorAll('h2')).map((heading) =>
       heading.textContent?.trim(),
     );
-    const shortcutIndex = headings.indexOf('元素选择快捷键');
     const copyModeIndex = headings.indexOf('复制模式');
-    expect(shortcutIndex).toBeGreaterThanOrEqual(0);
-    expect(copyModeIndex).toBeGreaterThan(shortcutIndex);
-
-    const shortcutHeading = Array.from(container.querySelectorAll('h2')).find(
-      (heading) => heading.textContent?.trim() === '元素选择快捷键',
-    );
-    const copyModeHeading = Array.from(container.querySelectorAll('h2')).find(
-      (heading) => heading.textContent?.trim() === '复制模式',
-    );
-    expect(shortcutHeading?.compareDocumentPosition(copyModeHeading!)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
+    expect(copyModeIndex).toBeGreaterThanOrEqual(0);
+    expect(headings).not.toContain('元素选择快捷键');
 
     const normalPre = getExampleCard(container, 'normal').querySelector('pre');
     const compactPre = getExampleCard(container, 'compact').querySelector('pre');
