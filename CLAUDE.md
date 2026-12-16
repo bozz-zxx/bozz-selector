@@ -14,7 +14,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - `npm run dev`：WXT 开发模式，自动启动 Chrome 并加载扩展、热更新（package.json `dev: wxt`；README）。`npm run dev:edge` 使用 Edge（`wxt -b edge`）。
 - `npm run build`：生产构建，产物在 `.output/chrome-mv3`（package.json `build: wxt build`；已实测通过）。`npm run build:edge` 构建 Edge 版本，`npm run zip` 打包（package.json）。
 - `npm run compile`：`tsc --noEmit` 类型检查（package.json；已实测通过）。它依赖 `.wxt/tsconfig.json`，若 `.wxt` 缺失需先执行 `npx wxt prepare`。
-- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 7 个文件、66 个用例全部通过）。
+- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 23 个文件、311 个用例全部通过）。
 - `npx vitest run tests/positioning.test.ts`：只运行单个测试文件（已实测）。
 - `npm run test:page`：启动本地静态服务器并在 `http://127.0.0.1:4173/test-page.html` 提供手动测试页（package.json、scripts/serve-test-page.mjs；README）。
 - `npm run icons`：重新生成 `public/icon/*.png`（package.json、scripts/generate-icons.mjs）。
@@ -56,6 +56,12 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - 目标元素通过 `composedPath()[0]` 解析，因此能穿透 open shadow root；`composedPath()` 包含插件宿主的事件会被忽略。`Ctrl` / `Cmd` 状态在按下阶段记录（`modifierPressed`），点击时决定 `keepActive`，实现连续多选而不退出；`Esc` 取消。
 - 高亮层 `picker/highlight-layer.ts` 用独立的 fixed 定位 div（`data-vpb-highlight`）绘制，不修改目标元素任何样式。
 - 提取链路：`extractor/dom-extractor.ts` 生成快照并截断（HTML 3000 字符 / 6 层、文本 500 字符，剔除 `script`/`noscript`/`style`/样式表 `link`），并用 `core/html-sanitizer.ts` 的 `stripCssAttributes()` 移除所有元素的 `class`/`style` 属性。快照只保留结构、文本与页面元信息，不采集计算样式、class 或选择器。
+
+### 范围选择（拖拽框选）
+
+- `picker/area-picker.ts`：拖拽框选交互控制器。拖拽开始与松手时调用 `collectAreaCandidates` 缓存文档坐标候选矩形（视口矩形 + 滚动偏移），拖拽过程中只做纯矩形比较；实时预览与松手命中都调用 `selectAreaElementsFromCandidates`，并过滤已选元素。
+- `picker/area-selection.ts`：命中规则为严格完整包裹，只有 `rectContains(selectionRect, candidate.rect)` 为 true（保留 0.5px 亚像素容差）的元素才进入命中集；不再支持部分相交、擦边或「无完整包含时回退相交元素」。`scope` 为 `top-level` 时在命中集内用 `filterTopLevelElements` 做祖先去重，只保留最外层父元素；`all` 保留全部命中元素；结果经 `dedupeInDocumentOrder` 去重并保持 DOM 顺序。
+- `collectAreaCandidates` 排除页面元数据/根容器（`html`/`body`、`main`、`role=main`、`#app/#root` 等及铺满视口的布局壳）、插件覆盖层与隐藏/零尺寸元素；拖拽期间页面滚动只更新选区与预览，不取消拖拽。
 
 ### 存储与页面隔离
 

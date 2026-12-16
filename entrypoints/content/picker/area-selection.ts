@@ -71,7 +71,7 @@ const PLUGIN_OVERLAY_ATTRIBUTES = [
   'data-vpb-area-preview',
 ];
 
-/** 判定元素与矩形相交时允许的贴边误差（px） */
+/** 判断选区是否完整包含元素时允许的亚像素误差（px） */
 const CONTAIN_TOLERANCE = 0.5;
 
 function getViewport(doc: Document): ViewportSize {
@@ -157,58 +157,13 @@ export function rectHeight(rect: SelectionRect): number {
   return Math.max(rect.bottom - rect.top, 0);
 }
 
-/** 严格相交：仅贴边（面积为 0）不算命中 */
-export function rectsIntersect(a: SelectionRect, b: SelectionRect): boolean {
-  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-}
-
-/** outer 是否完整包含 inner（容忍 0.5px 的亚像素误差） */
+/** outer 是否完整包含 inner（仅当四条边都未超出时命中，容忍 0.5px 亚像素误差） */
 export function rectContains(outer: SelectionRect, inner: SelectionRect): boolean {
   return (
     inner.left >= outer.left - CONTAIN_TOLERANCE &&
     inner.top >= outer.top - CONTAIN_TOLERANCE &&
     inner.right <= outer.right + CONTAIN_TOLERANCE &&
     inner.bottom <= outer.bottom + CONTAIN_TOLERANCE
-  );
-}
-
-/**
- * 判断候选元素与选区是否存在“有意义的相交”，用于过滤擦边几像素的邻近元素
- * 或旁侧容器的空白 padding。
- * 满足以下任一条件即视为有意义命中：
- * 1. 交集面积占元素面积 ≥ 50%（完整覆盖小元素大半）；
- * 2. 高度覆盖元素 ≥ 50% 且宽度覆盖选区 ≥ 50%（横向跨过全宽块级子元素）；
- * 3. 宽度覆盖元素 ≥ 50% 且高度覆盖选区 ≥ 50%（纵向跨过高元素）。
- */
-export function hasMeaningfulOverlap(
-  selectionRect: SelectionRect,
-  elementRect: SelectionRect,
-): boolean {
-  const overlapWidth =
-    Math.min(selectionRect.right, elementRect.right) -
-    Math.max(selectionRect.left, elementRect.left);
-  const overlapHeight =
-    Math.min(selectionRect.bottom, elementRect.bottom) -
-    Math.max(selectionRect.top, elementRect.top);
-  if (overlapWidth <= 0 || overlapHeight <= 0) return false;
-
-  const elementWidth = rectWidth(elementRect);
-  const elementHeight = rectHeight(elementRect);
-  const selectionWidth = rectWidth(selectionRect);
-  const selectionHeight = rectHeight(selectionRect);
-  if (elementWidth <= 0 || elementHeight <= 0) return false;
-  if (selectionWidth <= 0 || selectionHeight <= 0) return false;
-
-  const areaRatio = (overlapWidth * overlapHeight) / (elementWidth * elementHeight);
-  const rectWidthRatio = overlapWidth / elementWidth;
-  const rectHeightRatio = overlapHeight / elementHeight;
-  const selWidthRatio = overlapWidth / selectionWidth;
-  const selHeightRatio = overlapHeight / selectionHeight;
-
-  return (
-    areaRatio >= 0.5 ||
-    (rectHeightRatio >= 0.5 && selWidthRatio >= 0.5) ||
-    (rectWidthRatio >= 0.5 && selHeightRatio >= 0.5)
   );
 }
 
@@ -359,90 +314,25 @@ export function collectAreaCandidates(
  * 根据已收集的候选元素与选区矩形计算命中元素。
  *
  * 命中策略：
- * 1. 仅与选区相交的候选参与比较；
- * 2. 排除所有「未被选区完整包含、但存在相交候选后代」的外层父/祖先容器：
- *    在父容器内部框选子元素时，父容器虽与选区相交却不应吞掉真正被框中的子元素；
- *    只有被选区完整包含的父容器才允许进入命中集；
- * 3. 若选区未完整包含任何元素，则保留所有最深层相交元素（无相交候选后代）；
- * 4. 若存在被完整包含的元素，则保留全部完整包含元素，并额外纳入与选区有
- *    有意义相交（hasMeaningfulOverlap）的最深层元素，兼顾 width:100% 块级子元素
- *    且过滤擦边误触；
- * 5. scope 为 top-level 时在命中集内部做祖先去重，只保留最外层父元素；为 all 时
+ * 1. 严格完整包裹：仅当选区矩形完整包含候选元素矩形（rectContains，保留 0.5px
+ *    亚像素容差）时才命中；仅相交、擦边或部分覆盖的元素一律不命中；
+ * 2. scope 为 top-level 时在命中集内部做祖先去重，只保留最外层父元素；为 all 时
  *    保留全部命中元素；
- * 6. 结果去重并保持 DOM 顺序。
+ * 3. 结果去重并保持 DOM 顺序。
  */
 export function selectAreaElementsFromCandidates(
   candidates: readonly AreaCandidate[],
   selectionRect: SelectionRect,
   scope: AreaSelectScope,
 ): Element[] {
-  const intersecting = candidates.filter((candidate) =>
-    rectsIntersect(candidate.rect, selectionRect),
+  const contained = candidates.filter((candidate) =>
+    rectContains(selectionRect, candidate.rect),
   );
-  if (intersecting.length === 0) {
-    logger.log('selectAreaElementsFromCandidates 无相交候选', {
-      candidates: candidates.length,
-      selectionRect,
-      scope,
-      selectionWidth: rectWidth(selectionRect),
-      selectionHeight: rectHeight(selectionRect),
-    });
-    return [];
-  }
-
-  const containedSet = new Set<Element>();
-  for (const candidate of intersecting) {
-    if (rectContains(selectionRect, candidate.rect)) {
-      containedSet.add(candidate.element);
-    }
-  }
-  const contained = intersecting.filter((candidate) =>
-    containedSet.has(candidate.element),
-  );
-
-  // 语义等价于对每个相交候选检查 exists(d in intersecting: c.contains(d))，
-  // 通过沿父链向上标记避免逐帧 O(n²) 比较。
-  const intersectingElements = new Set(intersecting.map((candidate) => candidate.element));
-  const elementsWithIntersectingDescendant = new Set<Element>();
-  for (const candidate of intersecting) {
-    let parent = candidate.element.parentElement;
-    while (parent) {
-      if (intersectingElements.has(parent)) {
-        elementsWithIntersectingDescendant.add(parent);
-      }
-      parent = parent.parentElement;
-    }
-  }
-  const hasIntersectingDescendant = (candidate: AreaCandidate): boolean =>
-    elementsWithIntersectingDescendant.has(candidate.element);
-
-  // 规则 1：未被完整包含且内部还有相交后代的父容器一律排除，top-level / all 均生效。
-  const eligible = intersecting.filter(
-    (candidate) =>
-      containedSet.has(candidate.element) || !hasIntersectingDescendant(candidate),
-  );
-
-  let hitCandidates: AreaCandidate[];
-  if (contained.length === 0) {
-    // 未完整包住任何元素：直接命中所有最深层相交元素（父容器已在上面排除）。
-    hitCandidates = eligible;
-  } else {
-    // 保留全部完整包含元素，并补充横向/纵向跨越的全宽块级子元素等有意义相交元素。
-    const meaningful = eligible.filter(
-      (candidate) =>
-        !containedSet.has(candidate.element) &&
-        hasMeaningfulOverlap(selectionRect, candidate.rect),
-    );
-    hitCandidates = [...contained, ...meaningful];
-  }
-
-  const elements = hitCandidates.map((candidate) => candidate.element);
+  const elements = contained.map((candidate) => candidate.element);
   const result = scope === 'all' ? dedupeInDocumentOrder(elements) : filterTopLevelElements(elements);
   logger.log('selectAreaElementsFromCandidates 结果', {
     candidates: candidates.length,
-    intersecting: intersecting.length,
     contained: contained.length,
-    hitCandidates: hitCandidates.length,
     scope,
     resultCount: result.length,
     selectionRect,
