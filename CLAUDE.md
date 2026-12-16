@@ -70,7 +70,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 - 尺寸、间距、z-index 等常量集中在 `core/constants.ts`（输入框默认 400×56、圆角 12、层级 `2147483647` / `2147483646` 等）。
 - `editor/positioning.ts` 的 `computeAnchoredPosition` 是纯函数：优先放在元素下方（用 `top`），空间不足翻转到上方（用 `bottom`，内容增高时向上扩展），水平居中并夹紧在视口内。
-- `editor/App.tsx` 负责窗口：用 `ResizeObserver` 测量编辑区高度，胶囊高度取「用户设定最小高度」与「内容高度 + padding」的较大值，限制在 56px 到视口 85% 之间；折叠高度 44px。插入元素后通过 rAF + 80ms 定时器兜底应用锚点位置（后台标签页 rAF 可能被节流）；用户手动拖动或视口 resize 后清除锚点，回退到保存位置；拖动顶部边缘调整高度时锚点仍然生效。
+- `editor/App.tsx` 负责窗口：用 `ResizeObserver` 测量编辑区高度，胶囊高度取「用户设定最小高度」与「内容高度 + padding」的较大值，限制在 56px 到视口 42.5% 之间；折叠高度 44px。插入元素后通过 rAF + 80ms 定时器兜底应用锚点位置（后台标签页 rAF 可能被节流）；用户手动拖动或视口 resize 后清除锚点，回退到保存位置；拖动顶部边缘调整高度时锚点仍然生效。
 
 ## 关键约定与易踩的坑
 
