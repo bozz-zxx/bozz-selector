@@ -15,6 +15,7 @@ import type { EditorWindowState, ToastTone } from '../../../core/types';
 import { clamp } from '../../../core/utils';
 import type { AppController } from '../app-controller';
 import { EditorWindow } from './Editor';
+import { computeCapsuleHeight, computeMaxCapsuleHeight } from './height';
 import { computeAnchoredPosition, type AnchoredPosition } from './positioning';
 
 interface ToastState {
@@ -257,11 +258,12 @@ export function App({ controller }: { controller: AppController }) {
     return () => window.removeEventListener('resize', handleWindowResize);
   }, []);
 
-  // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整
-  const maxCapsuleHeight = Math.max(Math.round(viewportHeight * 0.85), EDITOR_MIN_HEIGHT);
+  // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整；
+  // 达到视口 85% 上限后高度保持稳定，正文区域改为内部滚动（见 height.ts / style.css）
+  const maxCapsuleHeight = computeMaxCapsuleHeight(viewportHeight);
   // contentHeight 由 EditorWindow 测量：正文输入区高度 + 底部工具栏高度
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;
-  const capsuleHeight = clamp(contentBasedHeight, EDITOR_MIN_HEIGHT, maxCapsuleHeight);
+  const capsuleHeight = computeCapsuleHeight(contentHeight, viewportHeight);
 
   useEffect(() => {
     logger.log('窗口高度计算', {
@@ -359,6 +361,7 @@ export function App({ controller }: { controller: AppController }) {
           <EditorWindow
             controller={controller}
             mode={mode}
+            maxCapsuleHeight={maxCapsuleHeight}
             onContentHeightChange={handleContentHeightChange}
           />
         </div>

@@ -4,7 +4,7 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BrandZMark } from '../../../core/brand-logo';
-import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
+import { EDITOR_CONTENT_VERTICAL_PADDING, SAVE_DEBOUNCE_MS } from '../../../core/constants';
 import { createLogger } from '../../../core/logger';
 import { collectElementBlockIds } from '../../../core/prompt-builder';
 import { getPageKey, loadEditorContent, saveEditorContent } from '../../../core/storage';
@@ -16,6 +16,7 @@ import { ElementBlock } from './extensions/ElementBlock';
 import { ImeAnchor } from './extensions/ImeAnchor';
 import { PagePathTag } from './extensions/PagePathTag';
 import { ScreenshotBlock } from './extensions/ScreenshotBlock';
+import { clampContentHeightToMaxCapsule } from './height';
 import { subscribePagePathChanges } from './page-path-sync';
 
 const logger = createLogger('editor');
@@ -23,12 +24,15 @@ const logger = createLogger('editor');
 export interface EditorWindowProps {
   controller: AppController;
   mode: AppMode;
+  /** 外层窗口最大总高度（px），用于收敛高度上报并让正文区域在超过后内部滚动 */
+  maxCapsuleHeight: number;
   onContentHeightChange: (height: number) => void;
 }
 
 export function EditorWindow({
   controller,
   mode,
+  maxCapsuleHeight,
   onContentHeightChange,
 }: EditorWindowProps) {
   const [pageKey] = useState(() => getPageKey(location.href));
@@ -275,7 +279,13 @@ export function EditorWindow({
       const contentRect = content.getBoundingClientRect();
       const editorHeight = editorRect.height;
       const toolbarHeight = Math.ceil(toolbarRect.height);
-      const height = Math.ceil(editorHeight + paddingY) + toolbarHeight;
+      const naturalHeight = Math.ceil(editorHeight + paddingY) + toolbarHeight;
+      const height = clampContentHeightToMaxCapsule(naturalHeight, maxCapsuleHeight);
+      const maxReportedHeight = Math.max(
+        maxCapsuleHeight - EDITOR_CONTENT_VERTICAL_PADDING,
+        0,
+      );
+      const heightClamped = naturalHeight > maxReportedHeight;
       const metrics = {
         source,
         measureCount,
@@ -287,13 +297,19 @@ export function EditorWindow({
         paddingY,
         toolbarHeight,
         toolbarRectHeight: toolbarRect.height,
+        naturalHeight,
+        maxCapsuleHeight,
+        maxReportedHeight,
         totalHeight: height,
+        heightClamped,
         lastHeight,
         contentClientHeight: content.clientHeight,
         contentScrollHeight: content.scrollHeight,
         contentRectHeight: contentRect.height,
         contentRectWidth: contentRect.width,
         contentOverflowY: contentStyle.overflowY,
+        contentMaxHeight: contentStyle.maxHeight,
+        contentCanScroll: content.scrollHeight > content.clientHeight + 1,
         domClientHeight: dom.clientHeight,
         domScrollHeight: dom.scrollHeight,
         domLineHeight: domStyle.lineHeight,
@@ -309,7 +325,7 @@ export function EditorWindow({
       } else {
         logger.log('measure 跳过通知', {
           ...metrics,
-          reason: height <= 0 ? '高度非正数' : '与 lastHeight 相同（去重）',
+          reason: height <= 0 ? '高度非正数' : heightClamped ? '已超过最大高度（正文内部滚动）' : '与 lastHeight 相同（去重）',
         });
       }
     };
@@ -341,7 +357,7 @@ export function EditorWindow({
       logger.log('断开高度 ResizeObserver', { pageKey, lastHeight, measureCount });
       observer.disconnect();
     };
-  }, [editor, onContentHeightChange, pageKey]);
+  }, [editor, onContentHeightChange, pageKey, maxCapsuleHeight]);
 
   const handleInsertPagePath = useCallback(() => {
     const current = controller.getCurrentPagePath();
