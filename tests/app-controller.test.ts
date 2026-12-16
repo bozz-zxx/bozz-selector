@@ -1582,36 +1582,96 @@ describe('AppController 清空与截图快捷键', () => {
     }
   });
 
-  it('编辑器隐藏时清空快捷键不拦截页面事件，也不清空内容', () => {
-    const controller = new AppController({ picker: createPickerStub() });
+  it('编辑器隐藏时清空快捷键仍拦截页面事件，并清空内容、已选元素与弹出 Toast', () => {
+    const selectedOverlay = {
+      update: vi.fn(),
+      destroy: vi.fn(),
+    };
+    const controller = new AppController({ picker: createPickerStub(), selectedOverlay });
     const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
     try {
+      document.body.innerHTML = '<button id="hidden-clear-target">提交</button>';
+      const button = document.getElementById('hidden-clear-target')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
       controller.attachEditor(editor);
+      controller.onToast(toast);
+      controller.startPicking();
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+      controller.close();
+      expect(controller.mode).toBe('hidden');
+      expect(controller.isElementSelected(button)).toBe(true);
       calls.length = 0;
+      toast.mockClear();
 
       const event = pressKeys({ code: 'KeyC', key: 'c', altKey: true, shiftKey: true });
-      expect(event.defaultPrevented).toBe(false);
-      expect(calls.some((call) => call.type === 'clearContent')).toBe(false);
+      expect(event.defaultPrevented).toBe(true);
+      expect(calls.some((call) => call.type === 'clearContent')).toBe(true);
+      expect(controller.isElementSelected(button)).toBe(false);
+      expect(Array.from(selectedOverlay.update.mock.calls.at(-1)?.[0] as Iterable<Element>)).toEqual([]);
+      expect(selectedOverlay.update.mock.calls.at(-1)?.[1]).toBe(false);
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('已清空编辑器') }),
+      );
       expect(controller.mode).toBe('hidden');
     } finally {
       controller.destroy();
     }
   });
 
-  it('selecting 且输入框尚未展开时清空快捷键不拦截页面事件，也不清空草稿', () => {
+  it('selecting 且输入框尚未展开时清空快捷键仍生效并保持选择状态', () => {
     const controller = new AppController({ picker: createPickerStub() });
     const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
     try {
       controller.attachEditor(editor);
+      controller.onToast(toast);
       controller.startPicking();
       expect(controller.mode).toBe('selecting');
       expect(controller.editorVisible).toBe(false);
       calls.length = 0;
 
       const event = pressKeys({ code: 'KeyC', key: 'c', altKey: true, shiftKey: true });
-      expect(event.defaultPrevented).toBe(false);
-      expect(calls.some((call) => call.type === 'clearContent')).toBe(false);
+      expect(event.defaultPrevented).toBe(true);
+      expect(calls.some((call) => call.type === 'clearContent')).toBe(true);
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('已清空编辑器') }),
+      );
       expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('area-selecting 且输入框尚未展开时清空快捷键仍生效并保持范围选择状态', () => {
+    const controller = new AppController({
+      picker: createPickerStub(),
+      areaPicker: createAreaPickerStub(),
+    });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      controller.attachEditor(editor);
+      controller.onToast(toast);
+      controller.startAreaSelecting();
+      expect(controller.mode).toBe('area-selecting');
+      expect(controller.editorVisible).toBe(false);
+      calls.length = 0;
+
+      const event = pressKeys({ code: 'KeyC', key: 'c', altKey: true, shiftKey: true });
+      expect(event.defaultPrevented).toBe(true);
+      expect(calls.some((call) => call.type === 'clearContent')).toBe(true);
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('已清空编辑器') }),
+      );
+      expect(controller.mode).toBe('area-selecting');
       expect(controller.editorVisible).toBe(false);
     } finally {
       controller.destroy();

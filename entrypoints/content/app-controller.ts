@@ -1108,9 +1108,8 @@ export class AppController {
     }
 
     if (matchesShortcut(event, this.clearShortcut)) {
-      // 编辑器未打开或从隐藏态进入选择模式、输入框尚未展开时不拦截清空快捷键，
-      // 避免误清空隐藏中的历史草稿或影响页面自身操作
-      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
+      // 输入框隐藏（hidden 或选择模式尚未展开输入框）时同样拦截并清空，
+      // 避免按键落到页面自身操作
       this.consumeShortcutEvent(event);
       this.clear();
     }
