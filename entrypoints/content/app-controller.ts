@@ -227,7 +227,11 @@ export class AppController {
     this.copyText = options.copyText ?? copyTextToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
     this.captureScreenshot = options.captureScreenshot ?? captureElementScreenshot;
-    this.selectedOverlay = options.selectedOverlay ?? new SelectedOverlayLayer();
+    this.selectedOverlay =
+      options.selectedOverlay ??
+      new SelectedOverlayLayer(document, {
+        onElementsDisconnected: (elements) => this.handleElementsDisconnected(elements),
+      });
     this.picker =
       options.picker ??
       new ElementPicker({
@@ -968,6 +972,52 @@ export class AppController {
       selectedCount: this.selectedElements.size,
     });
     this.selectedOverlay.update(this.selectedElements.values(), shouldShow);
+  }
+
+  /**
+   * 页面 DOM 变化导致已选元素断开时，仅清理选中映射，保留编辑器里的标签与文本内容。
+   * 由 SelectedOverlayLayer 同步回调，不反向触发蒙版刷新避免递归。
+   */
+  private handleElementsDisconnected(elements: Element[]): void {
+    if (elements.length === 0) return;
+    const disconnected = new Set(elements.filter((element) => !element.isConnected));
+    if (disconnected.size === 0) return;
+
+    const removedSelectedIds: string[] = [];
+    for (const [blockId, element] of Array.from(this.selectedElements.entries())) {
+      if (!element.isConnected || disconnected.has(element)) {
+        this.selectedElements.delete(blockId);
+        removedSelectedIds.push(blockId);
+      }
+    }
+
+    const removedKnownIds: string[] = [];
+    for (const [blockId, element] of Array.from(this.knownElements.entries())) {
+      if (!element.isConnected || disconnected.has(element)) {
+        this.knownElements.delete(blockId);
+        removedKnownIds.push(blockId);
+      }
+    }
+
+    let screenshotTargetCleared = false;
+    if (
+      this.lastPickedElement &&
+      (!this.lastPickedElement.isConnected || disconnected.has(this.lastPickedElement))
+    ) {
+      this.lastPickedElement = null;
+      screenshotTargetCleared = true;
+    }
+
+    if (removedSelectedIds.length > 0 || removedKnownIds.length > 0) {
+      logger.log('handleElementsDisconnected 清理已断开元素映射（保留编辑器内容）', {
+        removedSelectedIds,
+        removedKnownIds,
+        remainingSelected: this.selectedElements.size,
+      });
+    }
+    if (screenshotTargetCleared) {
+      this.emit();
+    }
   }
 
   private handleElementPicked(element: Element, _options: ElementPickOptions): void {

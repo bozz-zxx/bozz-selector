@@ -344,6 +344,105 @@ describe('AppController 状态机', () => {
     }
   });
 
+  it('页面 DOM 移除已选元素后清理选中映射与蒙版，但保留编辑器内容', async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      const id = nextRafId;
+      nextRafId += 1;
+      rafCallbacks.set(id, callback);
+      return id;
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor, calls } = createEditorStub();
+    try {
+      document.body.innerHTML = '<button id="removed-after-pick">提交</button>';
+      const button = document.getElementById('removed-after-pick')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+
+      controller.attachEditor(editor);
+      controller.startPicking();
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+
+      expect(controller.isElementSelected(button)).toBe(true);
+      expect(document.querySelector('[data-vpb-selected="box"]')).not.toBeNull();
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(1);
+
+      button.remove();
+      await Promise.resolve();
+      await Promise.resolve();
+      for (const callback of Array.from(rafCallbacks.values())) callback(performance.now());
+      rafCallbacks.clear();
+
+      expect(controller.isElementSelected(button)).toBe(false);
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      expect(document.querySelector('[data-vpb-selected="box"]')).toBeNull();
+      // 仅清理页面元素映射，编辑器标签/文本内容与已有插入调用不被改动
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(1);
+      expect(calls.filter((call) => call.type === 'clearContent')).toHaveLength(0);
+      expect(editor.getJSON()).toMatchObject({
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'abc' }] }],
+      });
+    } finally {
+      controller.destroy();
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
+
+  it('页面隐藏期间已选元素被移除，切回可见后 controller 同步清理映射且不残留蒙版', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor, calls } = createEditorStub();
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    try {
+      document.body.innerHTML = '<button id="hidden-removed-pick">提交</button>';
+      const button = document.getElementById('hidden-removed-pick')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 20, top: 30, right: 100, bottom: 62, width: 80, height: 32, x: 20, y: 30, toJSON: () => ({}) }) as DOMRect;
+
+      controller.attachEditor(editor);
+      controller.startPicking();
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+
+      const box = document.querySelector<HTMLElement>('[data-vpb-selected="box"]');
+      expect(box).not.toBeNull();
+      expect(box?.style.display).toBe('block');
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(box?.style.display).toBe('none');
+
+      button.remove();
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+
+      expect(controller.isElementSelected(button)).toBe(false);
+      expect(document.querySelector('[data-vpb-selected="box"]')).toBeNull();
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(1);
+      expect(calls.filter((call) => call.type === 'clearContent')).toHaveLength(0);
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      } else {
+        delete (document as unknown as { visibilityState?: string }).visibilityState;
+      }
+      controller.destroy();
+    }
+  });
+
   it('订阅者在状态变化时收到通知，取消订阅后不再收到', () => {
     const picker = createPickerStub();
     const controller = new AppController({ picker });
