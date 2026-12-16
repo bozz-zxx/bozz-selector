@@ -14,7 +14,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - `npm run dev`：WXT 开发模式，自动启动 Chrome 并加载扩展、热更新（package.json `dev: wxt`；README）。`npm run dev:edge` 使用 Edge（`wxt -b edge`）。
 - `npm run build`：生产构建，产物在 `.output/chrome-mv3`（package.json `build: wxt build`；已实测通过）。`npm run build:edge` 构建 Edge 版本，`npm run zip` 打包（package.json）。
 - `npm run compile`：`tsc --noEmit` 类型检查（package.json；已实测通过）。它依赖 `.wxt/tsconfig.json`，若 `.wxt` 缺失需先执行 `npx wxt prepare`。
-- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 23 个文件、311 个用例全部通过）。
+- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 24 个文件、323 个用例全部通过）。
 - `npx vitest run tests/positioning.test.ts`：只运行单个测试文件（已实测）。
 - `npm run test:page`：启动本地静态服务器并在 `http://127.0.0.1:4173/test-page.html` 提供手动测试页（package.json、scripts/serve-test-page.mjs；README）。
 - `npm run icons`：重新生成 `public/icon/*.png`（package.json、scripts/generate-icons.mjs）。
@@ -55,6 +55,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - `picker/element-picker.ts`：类似 DevTools Inspect。在 document 捕获阶段注册 `mousemove`、`mousedown`、`mouseup`、`pointerdown`、`pointerup`、`click`、`keydown`，并监听 window 的 `scroll`（捕获）/ `resize`。选择模式下拦截页面默认行为（click 额外调用 `stopImmediatePropagation`），防止链接跳转、表单提交等误触。
 - 目标元素通过 `composedPath()[0]` 解析，因此能穿透 open shadow root；`composedPath()` 包含插件宿主的事件会被忽略。`Ctrl` / `Cmd` 状态在按下阶段记录（`modifierPressed`），点击时决定 `keepActive`，实现连续多选而不退出；`Esc` 取消。
 - 高亮层 `picker/highlight-layer.ts` 用独立的 fixed 定位 div（`data-vpb-highlight`）绘制，不修改目标元素任何样式。
+- 已选元素蒙版 `picker/selected-overlay.ts`：`SelectedOverlayLayer` 用独立 fixed 节点（`data-vpb-selected`）绘制半透明黑色蒙版与「已选」徽标，不修改目标元素样式；`update(elements, visible)` / `refresh()` / `destroy()` 接口保持兼容。仅当 `visible` 且存在已选元素时保持监听：window 的 `scroll`（捕获）/`resize`/`focus`/`popstate`/`hashchange`、document 的 `visibilitychange`、window 的 `pageshow`/`pagehide`，以及 `MutationObserver`（`childList`/`subtree`/`attributes` 过滤/`characterData`，过滤自身 `data-vpb-selected` 节点避免自触发循环）和 `ResizeObserver`（仅观察已选元素，环境缺失时优雅降级），变化经 rAF 合并后刷新。`refresh` 按每个元素的 `isConnected`、计算样式 `display`/`visibility`、矩形宽高与视口相交动态更新：断开元素移除蒙版与条目并触发回调，隐藏或移出视口只隐藏条目（滚回/恢复可见后重新显示），位置尺寸变化就地写 style（与上次相同则不重复写）。页面隐藏或 `pagehide` 时隐藏蒙版并断开观察器/暂停事件监听，`visibilitychange` 恢复可见或 `pageshow`（含 bfcache）后重新监听并校验；`update(false)`、空元素列表或 `destroy()` 会移除所有事件监听、断开观察器并取消待执行 rAF。断开元素通过构造选项 `onElementsDisconnected` 通知 controller 清理 `selectedElements`/`knownElements` 中对应映射与最近截图目标（不修改编辑器标签/文本与复制结果）。
 - 提取链路：`extractor/dom-extractor.ts` 生成快照并截断（HTML 3000 字符 / 6 层、文本 500 字符，剔除 `script`/`noscript`/`style`/样式表 `link`），并用 `core/html-sanitizer.ts` 的 `stripCssAttributes()` 移除所有元素的 `class`/`style` 属性。快照只保留结构、文本与页面元信息，不采集计算样式、class 或选择器。
 
 ### 范围选择（拖拽框选）
@@ -94,5 +95,5 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 ## 测试约定
 
 - Vitest 配置在 `vitest.config.ts`：`environment: 'happy-dom'`，只收集 `tests/**/*.test.ts`，没有 setup 文件；测试通过相对路径直接导入源码。
-- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移与聚焦时序；`tests/shortcut.test.ts` 覆盖快捷键匹配、校验、录制提取、格式化与保留组合；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
+- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移、聚焦时序以及 DOM 移除已选元素后的选中映射/蒙版清理；`tests/selected-overlay.test.ts` 覆盖蒙版动态刷新（DOM/属性变化、移动/改尺寸/隐藏/移出视口/移除、可见性与 bfcache 恢复、监听与观察器清理、缺少 ResizeObserver 降级）；`tests/shortcut.test.ts` 覆盖快捷键匹配、校验、录制提取、格式化与保留组合；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
 - happy-dom 没有真实布局，`getBoundingClientRect` 等需要按用例手动 stub。新增测试放在 `tests/` 下并以 `.test.ts` 结尾。
