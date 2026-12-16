@@ -9,6 +9,7 @@ import {
   UI_Z_INDEX,
   WINDOW_SAVE_DEBOUNCE_MS,
 } from '../../../core/constants';
+import { createLogger } from '../../../core/logger';
 import { loadWindowState, saveWindowState } from '../../../core/storage';
 import type { EditorWindowState, ToastTone } from '../../../core/types';
 import { clamp } from '../../../core/utils';
@@ -21,6 +22,8 @@ interface ToastState {
   message: string;
   tone: ToastTone;
 }
+
+const logger = createLogger('editor-window');
 
 const toastToneClasses: Record<ToastTone, string> = {
   success: 'border-[#0f1419] bg-[#0f1419]/95 text-white',
@@ -55,8 +58,16 @@ export function App({ controller }: { controller: AppController }) {
   // 恢复窗口位置与尺寸（已移除折叠功能，兼容旧数据时强制保持展开）
   useEffect(() => {
     let cancelled = false;
+    logger.log('windowState 加载开始');
     void loadWindowState().then((stored) => {
-      if (cancelled) return;
+      if (cancelled) {
+        logger.log('windowState 加载结果已忽略（组件已卸载）', { found: Boolean(stored) });
+        return;
+      }
+      logger.log('windowState 加载完成', {
+        found: Boolean(stored),
+        stored: stored ?? null,
+      });
       if (stored) setWindowState({ ...stored, collapsed: false });
       setWindowStateLoaded(true);
     });
@@ -69,15 +80,23 @@ export function App({ controller }: { controller: AppController }) {
   useEffect(() => {
     if (!windowStateLoaded) return;
     const timer = setTimeout(() => {
+      logger.log('windowState 保存（防抖后）', {
+        delayMs: WINDOW_SAVE_DEBOUNCE_MS,
+        windowState,
+      });
       void saveWindowState(windowState);
     }, WINDOW_SAVE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [windowState, windowStateLoaded]);
 
   const showToast = useCallback((message: string, tone: ToastTone) => {
+    logger.log('显示 Toast', { tone, message });
     setToast({ id: Date.now(), message, tone });
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 2400);
+    toastTimerRef.current = setTimeout(() => {
+      logger.log('Toast 自动隐藏', { message });
+      setToast(null);
+    }, 2400);
   }, []);
 
   useEffect(() => {
@@ -92,23 +111,41 @@ export function App({ controller }: { controller: AppController }) {
   }, []);
 
   const handleContentHeightChange = useCallback((height: number) => {
+    logger.log('收到 EditorWindow contentHeight', { height });
     setContentHeight(height);
   }, []);
 
   useEffect(() => {
-    const handleViewportResize = () => setViewportHeight(window.innerHeight);
+    const handleViewportResize = () => {
+      const previous = viewportHeight;
+      const next = window.innerHeight;
+      logger.log('viewport resize', {
+        innerWidth: window.innerWidth,
+        innerHeight: next,
+        previousViewportHeight: previous,
+      });
+      setViewportHeight(next);
+    };
     window.addEventListener('resize', handleViewportResize);
     return () => window.removeEventListener('resize', handleViewportResize);
-  }, []);
+  }, [viewportHeight]);
 
   // 选择元素后把输入框移动到该元素下方（空间不足时翻转到上方）
   useEffect(() => {
     return controller.onPickAnchor((rect) => {
-      if (rect.width <= 0 && rect.height <= 0) return;
-      const apply = () => {
+      logger.log('收到 onPickAnchor', { rect });
+      if (rect.width <= 0 && rect.height <= 0) {
+        logger.log('onPickAnchor 忽略：宽高均为 0', { rect });
+        return;
+      }
+      const apply = (stage: 'immediate' | 'raf' | 'timeout') => {
         const geometry = geometryRef.current;
-        if (!geometry.width || !geometry.height) return;
+        if (!geometry.width || !geometry.height) {
+          logger.log('锚点定位跳过：geometry 尚未就绪', { stage, geometry });
+          return;
+        }
         const next = computeAnchoredPosition(rect, geometry);
+        logger.log('锚点定位应用', { stage, rect, geometry, next });
         setAnchorPosition((previous) => {
           if (
             previous &&
@@ -117,17 +154,26 @@ export function App({ controller }: { controller: AppController }) {
             previous.bottom === next.bottom &&
             previous.placement === next.placement
           ) {
+            logger.log('锚点定位去重：位置未变化', { stage, anchorPosition: previous });
             return previous;
           }
+          logger.log('anchorPosition 更新', {
+            stage,
+            previous: previous ?? null,
+            next,
+          });
           return next;
         });
       };
       // 先同步定位一次，保证首次显示时直接落在目标元素下方不闪跳
-      apply();
+      apply('immediate');
       // 延后一帧，读取插入标签后的最新高度再微调
-      requestAnimationFrame(apply);
+      requestAnimationFrame((timestamp) => {
+        logger.log('锚点定位 rAF 回调', { timestamp });
+        apply('raf');
+      });
       // 后台页面 rAF 可能被节流，定时器兜底（重复设置会被去重）
-      setTimeout(apply, 80);
+      setTimeout(() => apply('timeout'), 80);
     });
   }, [controller]);
 
@@ -146,6 +192,16 @@ export function App({ controller }: { controller: AppController }) {
     const rect = element.getBoundingClientRect();
     const startX = event.clientX;
     const startY = event.clientY;
+    logger.log('开始拖拽窗口', {
+      startX,
+      startY,
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+    });
 
     // 用户开始手动拖动后放弃自动锚定，并以当前实际位置作为拖动起点，
     // 避免切换到保存位置时发生跳变。
@@ -164,7 +220,11 @@ export function App({ controller }: { controller: AppController }) {
       }));
     };
 
-    const handleUp = () => {
+    const handleUp = (upEvent: PointerEvent) => {
+      logger.log('结束拖拽窗口', {
+        clientX: upEvent.clientX,
+        clientY: upEvent.clientY,
+      });
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
     };
@@ -176,6 +236,10 @@ export function App({ controller }: { controller: AppController }) {
   // 浏览器窗口缩放时，确保编辑器仍在可视范围内
   useEffect(() => {
     const handleWindowResize = () => {
+      logger.log('window resize：清除锚点并夹紧保存位置', {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+      });
       // 视口变化后旧锚点失效，回退到保存位置
       setAnchorPosition(null);
       setWindowState((state) => {
@@ -198,6 +262,34 @@ export function App({ controller }: { controller: AppController }) {
   // contentHeight 由 EditorWindow 测量：正文输入区高度 + 底部工具栏高度
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;
   const capsuleHeight = clamp(contentBasedHeight, EDITOR_MIN_HEIGHT, maxCapsuleHeight);
+
+  useEffect(() => {
+    logger.log('窗口高度计算', {
+      contentHeight,
+      verticalPadding: EDITOR_CONTENT_VERTICAL_PADDING,
+      contentBasedHeight,
+      minHeight: EDITOR_MIN_HEIGHT,
+      maxCapsuleHeight,
+      capsuleHeight,
+      viewportHeight,
+      clamped: contentBasedHeight !== capsuleHeight,
+      clampedByMax: contentBasedHeight > maxCapsuleHeight,
+      clampedByMin: contentBasedHeight < EDITOR_MIN_HEIGHT,
+    });
+  }, [contentHeight, contentBasedHeight, maxCapsuleHeight, capsuleHeight, viewportHeight]);
+
+  useEffect(() => {
+    logger.log('窗口状态/锚点/可见性', {
+      editorVisible,
+      mode,
+      windowStateLoaded,
+      savedPosition: windowState.position,
+      windowWidth: windowState.width,
+      anchorPosition,
+      capsuleHeight,
+      viewportHeight,
+    });
+  }, [editorVisible, mode, windowStateLoaded, anchorPosition, capsuleHeight, viewportHeight]);
 
   geometryRef.current = {
     width: windowState.width,

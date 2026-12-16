@@ -177,4 +177,5 @@ scripts/
 - 开发模式：`npm run dev`，WXT 会自动启动浏览器并加载扩展，修改代码后热更新。
 - 页面中的插件 UI 位于自定义元素 `<visual-prompt-builder-root>` 的 shadow root 内，可在 DevTools Elements 面板中展开查看。
 - content script 的日志与页面日志分离，请在扩展的「服务工作进程」或页面控制台（上下文选择扩展）中查看。
+- 各模块统一通过 `core/logger.ts` 输出带模块前缀的调试日志（如 `[vpb][ime-anchor]`、`[vpb][editor]`、`[vpb][editor-window]`），可在控制台按模块名筛选；日志默认开启，且不会打印完整 DOM/HTML。如需临时关闭，在页面控制台执行 `localStorage.setItem('vpb:debug-log', '0')` 后刷新，恢复时移除该项即可；Vitest 测试环境自动静默。
 - 若修改了 `entrypoints/content` 下的样式文件，需要确认 Shadow DOM 中已注入最新 CSS；生产构建会将其打包为 `content-scripts/content.css` 并在运行时注入。

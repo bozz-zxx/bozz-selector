@@ -4,7 +4,10 @@ import { DEFAULT_COPY_MODE } from './copy-mode';
 import { compactifyHtml } from './html-compactor';
 import { sanitizeHtml } from './html-sanitizer';
 import { normalizeCssText } from './style-extractor';
+import { createLogger } from './logger';
 import type { CopyMode, ElementSnapshot } from './types';
+
+const logger = createLogger('prompt-builder');
 
 /** 移除输入法锚点等不可见字符，避免进入复制内容与字数统计 */
 function stripInvisibleCharacters(text: string): string {
@@ -44,7 +47,10 @@ export function buildPromptText(
   doc: JSONContent | null | undefined,
   mode: CopyMode = DEFAULT_COPY_MODE,
 ): string {
-  if (!doc || !Array.isArray(doc.content)) return '';
+  if (!doc || !Array.isArray(doc.content)) {
+    logger.log('buildPromptText 文档为空或非法', { hasDoc: Boolean(doc), mode });
+    return '';
+  }
 
   const parts: PromptPart[] = [];
   let elementIndex = 0;
@@ -106,6 +112,14 @@ export function buildPromptText(
     }
   }
 
+  logger.log('buildPromptText 解析完成', {
+    mode,
+    blockCount: doc.content.length,
+    partCount: parts.length,
+    elementParts: parts.filter((part) => part.kind === 'element').length,
+    pathParts: parts.filter((part) => part.kind === 'path').length,
+    textParts: parts.filter((part) => part.kind === 'text').length,
+  });
   if (mode === 'compact') {
     // 按完整 part 累计并在预算中预留截断提示，绝不拆开元素块的标题行与 HTML 行
     const truncationSuffix = '\n…（提示词过长，已截断）';
@@ -135,13 +149,24 @@ export function buildPromptText(
     if (truncated) {
       result = result ? `${result}${truncationSuffix}` : truncationSuffix.trimStart();
     }
+    logger.log('buildPromptText compact 结果', {
+      acceptedParts: accepted.length,
+      truncated,
+      resultLength: result.length,
+      budget,
+    });
     return result;
   }
 
   let result = parts.map((part) => part.text).join('\n\n').trim();
   if (result.length > MAX_PROMPT_LENGTH) {
+    logger.log('buildPromptText 超长截断', {
+      beforeLength: result.length,
+      maxLength: MAX_PROMPT_LENGTH,
+    });
     result = `${result.slice(0, MAX_PROMPT_LENGTH)}\n\n…（提示词过长，已截断）`;
   }
+  logger.log('buildPromptText normal 结果', { resultLength: result.length });
   return result;
 }
 
@@ -161,13 +186,23 @@ export function buildCopyText(
   mode: CopyMode = DEFAULT_COPY_MODE,
   options: CopyTextOptions = {},
 ): string {
-  if (options.includePagePath === false) {
-    return mode === 'compact' ? compactOutputText(promptText) : promptText;
-  }
-  if (mode === 'compact') {
-    return compactOutputText(`页面路径: ${pagePath}\n${promptText}`);
-  }
-  return `页面路径: ${pagePath}\n\n${promptText}`;
+  const built = (() => {
+    if (options.includePagePath === false) {
+      return mode === 'compact' ? compactOutputText(promptText) : promptText;
+    }
+    if (mode === 'compact') {
+      return compactOutputText(`页面路径: ${pagePath}\n${promptText}`);
+    }
+    return `页面路径: ${pagePath}\n\n${promptText}`;
+  })();
+  logger.log('buildCopyText 完成', {
+    mode,
+    includePagePath: options.includePagePath !== false,
+    pagePath,
+    promptLength: promptText.length,
+    resultLength: built.length,
+  });
+  return built;
 }
 
 /** 提取节点内部的纯文本，hardBreak 转为换行 */

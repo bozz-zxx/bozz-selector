@@ -1,3 +1,6 @@
+import { createLogger, describeError } from './logger';
+
+const logger = createLogger('html-sanitizer');
 /** 判断元素本身是否承载 CSS 资源，快照中应整体跳过。 */
 export function isCssResourceElement(element: Element): boolean {
   const tag = element.tagName.toLowerCase();
@@ -30,7 +33,8 @@ export function sanitizeHtml(html: string): string {
     template.innerHTML = html;
     sanitizeContainer(template.content);
     return template.innerHTML;
-  } catch {
+  } catch (error) {
+    logger.warn('sanitizeHtml 失败', { error: describeError(error) });
     return '';
   }
 }

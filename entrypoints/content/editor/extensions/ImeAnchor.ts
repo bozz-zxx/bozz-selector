@@ -3,8 +3,43 @@ import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { ZERO_WIDTH_SPACE } from '../../../../core/constants';
+import { createLogger } from '../../../../core/logger';
 
 export const IME_ANCHOR_PLUGIN_KEY = new PluginKey('imeAnchor');
+
+const logger = createLogger('ime-anchor');
+
+function selectionSummary(selection: { from: number; to: number; empty: boolean }): {
+  type: string;
+  from: number;
+  to: number;
+  empty: boolean;
+} {
+  return {
+    type: (selection as { constructor?: { name?: string } }).constructor?.name ?? 'Selection',
+    from: selection.from,
+    to: selection.to,
+    empty: selection.empty,
+  };
+}
+
+function domSelectionSummary(view: EditorView): Record<string, unknown> {
+  try {
+    const root = view.root as Document & { getSelection?: () => Selection | null };
+    const selection = root.getSelection ? root.getSelection() : null;
+    if (!selection) return { available: false };
+    return {
+      available: true,
+      collapsed: selection.isCollapsed,
+      anchorNode: selection.anchorNode ? selection.anchorNode.nodeName : null,
+      anchorOffset: selection.anchorOffset,
+      focusNode: selection.focusNode ? selection.focusNode.nodeName : null,
+      focusOffset: selection.focusOffset,
+    };
+  } catch (error) {
+    return { available: false, error: error instanceof Error ? error.name : 'error' };
+  }
+}
 
 /** compositionend 之后仍可能延迟触发 DOMObserver flush 的保护窗口（ms） */
 const POST_COMPOSITION_GUARD_MS = 120;
@@ -70,6 +105,21 @@ export function createImeAnchorPlugin(): Plugin {
           composingActive = true;
           // 若异常情况下选区正好是行内标签的 NodeSelection，立即将光标移到标签后的文本锚点右侧
           const { selection, doc } = view.state;
+          const tagNodeSelection =
+            selection instanceof NodeSelection && isInlineTagNode(selection.node);
+          logger.log('compositionstart', {
+            selection: selectionSummary(selection),
+            domSelection: domSelectionSummary(view),
+            docSize: doc.content.size,
+            tagNodeSelection,
+            nodeType: tagNodeSelection ? selection.node.type.name : null,
+            composing: view.composing,
+            hasFocus: view.hasFocus(),
+            lastCompositionEndAt,
+            sinceCompositionEndMs: lastCompositionEndAt
+              ? Date.now() - lastCompositionEndAt
+              : null,
+          });
           if (
             selection instanceof NodeSelection &&
             isInlineTagNode(selection.node)
@@ -80,16 +130,33 @@ export function createImeAnchorPlugin(): Plugin {
             if (!afterNode || !afterNode.isText) {
               tr.insertText(ZERO_WIDTH_SPACE, afterPos);
               tr.setSelection(TextSelection.create(tr.doc, afterPos + 1));
+              logger.log('compositionstart: 在标签后补 ZWSP 锚点', {
+                afterPos,
+                nextSelectionFrom: afterPos + 1,
+              });
             } else {
               tr.setSelection(TextSelection.create(tr.doc, Math.min(afterPos + 1, tr.doc.content.size)));
+              logger.log('compositionstart: 复用已有文本锚点', {
+                afterPos,
+                nextSelectionFrom: Math.min(afterPos + 1, tr.doc.content.size),
+              });
             }
             view.dispatch(tr);
           }
           return false;
         },
-        compositionend: () => {
+        compositionend: (view: EditorView) => {
           composingActive = false;
           lastCompositionEndAt = Date.now();
+          logger.log('compositionend', {
+            selection: selectionSummary(view.state.selection),
+            domSelection: domSelectionSummary(view),
+            docSize: view.state.doc.content.size,
+            composing: view.composing,
+            hasFocus: view.hasFocus(),
+            composingActive,
+            lastCompositionEndAt,
+          });
           return false;
         },
       },
@@ -106,6 +173,27 @@ export function createImeAnchorPlugin(): Plugin {
             tr.getMeta('composition') !== undefined ||
             tr.getMeta('uiEvent') === 'input' && composingActive,
         );
+      const txMeta = transactions.map((tr) => ({
+        docChanged: tr.docChanged,
+        steps: tr.steps.length,
+        compositionMeta: tr.getMeta('composition') ?? null,
+        uiEvent: tr.getMeta('uiEvent') ?? null,
+      }));
+      logger.log('appendTransaction', {
+        txCount: transactions.length,
+        txMeta,
+        composingActive,
+        sinceCompositionEndMs: lastCompositionEndAt ? Date.now() - lastCompositionEndAt : null,
+        withinPostCompositionGuard:
+          lastCompositionEndAt > 0 && Date.now() - lastCompositionEndAt <= POST_COMPOSITION_GUARD_MS,
+        isCompositionTx,
+        oldSelection: selectionSummary(oldState.selection),
+        newSelection: selectionSummary(newState.selection),
+        oldSelectionEmpty: oldState.selection.empty,
+        newSelectionEmpty: newState.selection.empty,
+        oldDocSize: oldState.doc.content.size,
+        newDocSize: newState.doc.content.size,
+      });
 
       let tr = newState.tr;
       let modified = false;
@@ -116,6 +204,13 @@ export function createImeAnchorPlugin(): Plugin {
         if (oldBlocks.length > 0) {
           const newKeys = new Set(collectInlineTags(newState.doc).map((b) => b.key));
           const missingBlocks = oldBlocks.filter((b) => !newKeys.has(b.key));
+          logger.log('防护1: 检查行内标签缺失', {
+            oldBlockCount: oldBlocks.length,
+            newBlockCount: newKeys.size,
+            missingCount: missingBlocks.length,
+            missingKeys: missingBlocks.map((b) => b.key),
+            oldSelectionEmpty: oldState.selection.empty,
+          });
 
           if (missingBlocks.length > 0) {
             // 从后往前恢复，避免前面插入改变后续位置的偏移
@@ -130,6 +225,14 @@ export function createImeAnchorPlugin(): Plugin {
               const insertPos = resolved.parent.inlineContent
                 ? clampedPos
                 : TextSelection.near(resolved).from;
+              logger.log('防护1: 恢复缺失标签', {
+                key: missing.key,
+                nodeType: missing.node.type.name,
+                originalPos: missing.pos,
+                mappedPos,
+                clampedPos,
+                insertPos,
+              });
 
               tr = tr.insert(insertPos, missing.node);
               modified = true;
@@ -141,6 +244,11 @@ export function createImeAnchorPlugin(): Plugin {
               tr.doc.resolve(Math.max(1, Math.min(mappedSelectionPos, tr.doc.content.size - 1))),
               1,
             );
+            logger.log('防护1: 恢复后映射选区', {
+              newSelectionTo: newState.selection.to,
+              mappedSelectionPos,
+              safeSelection: selectionSummary(safeSelection),
+            });
             tr = tr.setSelection(safeSelection);
           }
         }
@@ -158,6 +266,13 @@ export function createImeAnchorPlugin(): Plugin {
         return false;
       });
 
+      logger.log('防护2: 锚点不变量检查', {
+        missingAnchorCount: missingAnchorPositions.length,
+        missingAnchorPositions,
+        selection: selectionSummary(tr.selection),
+        docSize: tr.doc.content.size,
+      });
+
       if (missingAnchorPositions.length > 0) {
         const prevSelection = tr.selection;
         for (const pos of [...missingAnchorPositions].reverse()) {
@@ -167,12 +282,21 @@ export function createImeAnchorPlugin(): Plugin {
         // 如果折叠光标原本刚好停在某个刚补齐锚点的标签右侧，顺手把光标移到 ZWSP 右侧
         if (prevSelection.empty && missingAnchorPositions.includes(prevSelection.from)) {
           const nextCursor = tr.mapping.map(prevSelection.from, 1);
+          logger.log('防护2: 光标位于补齐锚点位置，移动到 ZWSP 右侧', {
+            prevSelectionFrom: prevSelection.from,
+            nextCursor: Math.min(nextCursor, tr.doc.content.size - 1),
+          });
           tr = tr.setSelection(
             TextSelection.create(tr.doc, Math.min(nextCursor, tr.doc.content.size - 1)),
           );
         }
       }
 
+      logger.log('appendTransaction 完成', {
+        modified,
+        resultSelection: selectionSummary(tr.selection),
+        resultDocSize: tr.doc.content.size,
+      });
       return modified ? tr : null;
     },
   });

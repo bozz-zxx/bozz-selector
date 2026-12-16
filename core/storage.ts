@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { isAreaSelectScope } from './area-select-scope';
 import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from './copy-mode';
 import { isShortcutConfig } from './shortcut';
+import { createLogger, describeError } from './logger';
 import type {
   AreaSelectScope,
   CopyMode,
@@ -10,6 +11,8 @@ import type {
   ShortcutConfig,
   StoredEditorContent,
 } from './types';
+
+const logger = createLogger('storage');
 
 export const STORAGE_KEYS = {
   // v7：适配双行输入区与底部工具栏（360×102），避免沿用旧版窗口尺寸
@@ -52,10 +55,22 @@ export async function loadEditorContent(pageKey: string): Promise<StoredEditorCo
     const key = getContentStorageKey(pageKey);
     const result = await browser.storage.local.get(key);
     const stored = result?.[key] as StoredEditorContent | undefined;
-    if (!stored || typeof stored !== 'object' || !stored.doc) return null;
-    if (stored.doc.type !== 'doc') return null;
+    if (!stored || typeof stored !== 'object' || !stored.doc) {
+      logger.log('loadEditorContent 无有效数据', { pageKey });
+      return null;
+    }
+    if (stored.doc.type !== 'doc') {
+      logger.warn('loadEditorContent 文档类型非法', { pageKey, type: stored.doc.type });
+      return null;
+    }
+    logger.log('loadEditorContent 命中', {
+      pageKey,
+      nodeCount: stored.doc.content?.length ?? 0,
+      updatedAt: stored.updatedAt ?? null,
+    });
     return stored;
-  } catch {
+  } catch (error) {
+    logger.warn('loadEditorContent 失败', { pageKey, error: describeError(error) });
     return null;
   }
 }
@@ -65,7 +80,13 @@ export async function saveEditorContent(pageKey: string, doc: JSONContent): Prom
     const key = getContentStorageKey(pageKey);
     const payload: StoredEditorContent = { doc, updatedAt: Date.now() };
     await browser.storage.local.set({ [key]: payload });
-  } catch {
+    logger.log('saveEditorContent 成功', {
+      pageKey,
+      nodeCount: doc.content?.length ?? 0,
+      updatedAt: payload.updatedAt,
+    });
+  } catch (error) {
+    logger.warn('saveEditorContent 失败', { pageKey, error: describeError(error) });
     // 存储失败不应打断编辑流程
   }
 }
@@ -73,7 +94,9 @@ export async function saveEditorContent(pageKey: string, doc: JSONContent): Prom
 export async function removeEditorContent(pageKey: string): Promise<void> {
   try {
     await browser.storage.local.remove(getContentStorageKey(pageKey));
-  } catch {
+    logger.log('removeEditorContent 成功', { pageKey });
+  } catch (error) {
+    logger.warn('removeEditorContent 失败', { pageKey, error: describeError(error) });
     // ignore
   }
 }
@@ -82,9 +105,15 @@ export async function loadWindowState(): Promise<EditorWindowState | null> {
   try {
     const result = await browser.storage.local.get(STORAGE_KEYS.windowState);
     const stored = result?.[STORAGE_KEYS.windowState] as EditorWindowState | undefined;
-    if (!stored || typeof stored !== 'object') return null;
-    if (typeof stored.width !== 'number' || typeof stored.height !== 'number') return null;
-    return {
+    if (!stored || typeof stored !== 'object') {
+      logger.log('loadWindowState 无数据');
+      return null;
+    }
+    if (typeof stored.width !== 'number' || typeof stored.height !== 'number') {
+      logger.warn('loadWindowState 结构非法', { stored });
+      return null;
+    }
+    const normalized: EditorWindowState = {
       width: stored.width,
       height: stored.height,
       collapsed: Boolean(stored.collapsed),
@@ -95,7 +124,10 @@ export async function loadWindowState(): Promise<EditorWindowState | null> {
           ? { left: stored.position.left, top: stored.position.top }
           : null,
     };
-  } catch {
+    logger.log('loadWindowState 命中', { state: normalized });
+    return normalized;
+  } catch (error) {
+    logger.warn('loadWindowState 失败', { error: describeError(error) });
     return null;
   }
 }
@@ -103,7 +135,9 @@ export async function loadWindowState(): Promise<EditorWindowState | null> {
 export async function saveWindowState(state: EditorWindowState): Promise<void> {
   try {
     await browser.storage.local.set({ [STORAGE_KEYS.windowState]: state });
-  } catch {
+    logger.log('saveWindowState 成功', { state });
+  } catch (error) {
+    logger.warn('saveWindowState 失败', { error: describeError(error) });
     // ignore
   }
 }
@@ -112,7 +146,11 @@ async function loadShortcutByKey(key: string): Promise<ShortcutConfig | null> {
   try {
     const result = await browser.storage.local.get(key);
     const stored = result?.[key];
-    if (!isShortcutConfig(stored)) return null;
+    if (!isShortcutConfig(stored)) {
+      logger.log('loadShortcutByKey 无有效配置', { key });
+      return null;
+    }
+    logger.log('loadShortcutByKey 命中', { key, config: stored });
     return {
       code: stored.code,
       ctrl: stored.ctrl,
@@ -120,14 +158,18 @@ async function loadShortcutByKey(key: string): Promise<ShortcutConfig | null> {
       shift: stored.shift,
       meta: stored.meta,
     };
-  } catch {
+  } catch (error) {
+    logger.warn('loadShortcutByKey 失败', { key, error: describeError(error) });
     return null;
   }
 }
 
 async function saveShortcutByKey(key: string, config: ShortcutConfig): Promise<boolean> {
   try {
-    if (!isShortcutConfig(config)) return false;
+    if (!isShortcutConfig(config)) {
+      logger.warn('saveShortcutByKey 拒绝非法配置', { key });
+      return false;
+    }
     await browser.storage.local.set({
       [key]: {
         code: config.code,
@@ -137,8 +179,10 @@ async function saveShortcutByKey(key: string, config: ShortcutConfig): Promise<b
         meta: config.meta,
       },
     });
+    logger.log('saveShortcutByKey 成功', { key, config });
     return true;
-  } catch {
+  } catch (error) {
+    logger.warn('saveShortcutByKey 失败', { key, error: describeError(error) });
     return false;
   }
 }
@@ -188,8 +232,11 @@ export async function loadCopyMode(): Promise<CopyMode> {
   try {
     const key = STORAGE_KEYS.copyMode;
     const result = await browser.storage.local.get(key);
-    return normalizeCopyMode(result?.[key]);
-  } catch {
+    const normalized = normalizeCopyMode(result?.[key]);
+    logger.log('loadCopyMode', { stored: result?.[key] ?? null, normalized });
+    return normalized;
+  } catch (error) {
+    logger.warn('loadCopyMode 失败，使用默认值', { error: describeError(error) });
     return DEFAULT_COPY_MODE;
   }
 }
@@ -197,10 +244,15 @@ export async function loadCopyMode(): Promise<CopyMode> {
 /** 保存复制模式；仅接受 normal / compact（界面分别展示为详细 / 简洁），返回是否成功 */
 export async function saveCopyMode(mode: CopyMode): Promise<boolean> {
   try {
-    if (!isCopyMode(mode)) return false;
+    if (!isCopyMode(mode)) {
+      logger.warn('saveCopyMode 拒绝非法值', { mode });
+      return false;
+    }
     await browser.storage.local.set({ [STORAGE_KEYS.copyMode]: mode });
+    logger.log('saveCopyMode 成功', { mode });
     return true;
-  } catch {
+  } catch (error) {
+    logger.warn('saveCopyMode 失败', { mode, error: describeError(error) });
     return false;
   }
 }
@@ -211,8 +263,11 @@ export async function loadAreaSelectScope(): Promise<AreaSelectScope> {
     const key = STORAGE_KEYS.areaSelectScope;
     const result = await browser.storage.local.get(key);
     const stored = result?.[key];
-    return isAreaSelectScope(stored) ? stored : 'top-level';
-  } catch {
+    const normalized = isAreaSelectScope(stored) ? stored : 'top-level';
+    logger.log('loadAreaSelectScope', { stored: stored ?? null, normalized });
+    return normalized;
+  } catch (error) {
+    logger.warn('loadAreaSelectScope 失败，使用默认值', { error: describeError(error) });
     return 'top-level';
   }
 }
@@ -220,10 +275,15 @@ export async function loadAreaSelectScope(): Promise<AreaSelectScope> {
 /** 保存范围选择层级策略；仅接受 top-level / all，返回是否成功 */
 export async function saveAreaSelectScope(scope: AreaSelectScope): Promise<boolean> {
   try {
-    if (!isAreaSelectScope(scope)) return false;
+    if (!isAreaSelectScope(scope)) {
+      logger.warn('saveAreaSelectScope 拒绝非法值', { scope });
+      return false;
+    }
     await browser.storage.local.set({ [STORAGE_KEYS.areaSelectScope]: scope });
+    logger.log('saveAreaSelectScope 成功', { scope });
     return true;
-  } catch {
+  } catch (error) {
+    logger.warn('saveAreaSelectScope 失败', { scope, error: describeError(error) });
     return false;
   }
 }

@@ -1,4 +1,7 @@
 import { HIGHLIGHT_Z_INDEX } from '../../../core/constants';
+import { createLogger, describeElement } from '../../../core/logger';
+
+const logger = createLogger('selected-overlay');
 
 interface OverlayEntry {
   box: HTMLElement;
@@ -27,6 +30,11 @@ export class SelectedOverlayLayer {
     const nextList = Array.from(new Set(elements)).filter((el) => el && el.isConnected);
     this.elements = nextList;
     this.visible = visible;
+    logger.log('update', {
+      inputCount: nextList.length,
+      visible,
+      previousEntries: this.entries.size,
+    });
 
     const nextSet = new Set(nextList);
     for (const [element, entry] of Array.from(this.entries.entries())) {
@@ -54,14 +62,23 @@ export class SelectedOverlayLayer {
     }
 
     const container = this.doc.body ?? this.doc.documentElement;
-    if (!container) return;
+    if (!container) {
+      logger.warn('refresh 无可用容器');
+      return;
+    }
 
     const win = this.doc.defaultView;
     const viewportWidth = win?.innerWidth ?? 1024;
     const viewportHeight = win?.innerHeight ?? 768;
 
+    logger.log('refresh 刷新已选蒙版', {
+      count: this.elements.length,
+      viewportWidth,
+      viewportHeight,
+    });
     for (const element of this.elements) {
       if (!element.isConnected) {
+        logger.log('refresh 移除已断开的元素蒙版', { target: describeElement(element) });
         const existing = this.entries.get(element);
         if (existing) {
           existing.box.remove();
@@ -80,6 +97,10 @@ export class SelectedOverlayLayer {
         rect.left >= viewportWidth;
 
       if (outOfView) {
+        logger.log('refresh 元素在视口外，隐藏蒙版', {
+          target: describeElement(element),
+          rect: { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) },
+        });
         const existing = this.entries.get(element);
         if (existing) existing.box.style.display = 'none';
         continue;
@@ -99,6 +120,7 @@ export class SelectedOverlayLayer {
   }
 
   destroy(): void {
+    logger.log('destroy 销毁已选蒙版层', { entries: this.entries.size });
     this.stopListening();
     for (const entry of this.entries.values()) {
       entry.box.remove();
@@ -111,6 +133,7 @@ export class SelectedOverlayLayer {
   private ensureEntry(element: Element, container: HTMLElement): OverlayEntry {
     const existing = this.entries.get(element);
     if (existing && existing.box.isConnected) return existing;
+    logger.log('ensureEntry 创建蒙版节点', { target: describeElement(element) });
 
     const box = this.doc.createElement('div');
     box.setAttribute('data-vpb-selected', 'box');
@@ -167,6 +190,7 @@ export class SelectedOverlayLayer {
 
   private scheduleRefresh = (): void => {
     if (this.rafId !== null) return;
+    logger.log('scroll/resize 触发蒙版刷新');
     const win = this.doc.defaultView;
     if (win && typeof win.requestAnimationFrame === 'function') {
       this.rafId = win.requestAnimationFrame(() => {
@@ -183,11 +207,13 @@ export class SelectedOverlayLayer {
     const win = this.doc.defaultView;
     if (!win) return;
     this.listening = true;
+    logger.log('startListening 监听滚动/缩放');
     win.addEventListener('scroll', this.scheduleRefresh, true);
     win.addEventListener('resize', this.scheduleRefresh);
   }
 
   private stopListening(): void {
+    if (this.listening) logger.log('stopListening 取消滚动/缩放监听');
     const win = this.doc.defaultView;
     if (this.rafId !== null && win && typeof win.cancelAnimationFrame === 'function') {
       win.cancelAnimationFrame(this.rafId);

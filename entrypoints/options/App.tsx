@@ -6,6 +6,7 @@ import {
 } from '../../core/area-select-scope';
 import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
+import { createLogger } from '../../core/logger';
 import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
 import {
   DEFAULT_AREA_SHORTCUT,
@@ -39,6 +40,8 @@ import {
 } from '../../core/storage';
 import type { AreaSelectScope, CopyMode, ShortcutConfig } from '../../core/types';
 import { buildCopyModeExamples } from './copy-mode-example';
+
+const logger = createLogger('options');
 
 type FeedbackTone = 'success' | 'error' | 'info';
 
@@ -215,6 +218,7 @@ export function App() {
   // 读取已保存的快捷键、复制模式与范围选择策略；缺失或非法时回退默认值
   useEffect(() => {
     let cancelled = false;
+    logger.log('options 开始加载配置');
     void (async () => {
       const [
         storedPick,
@@ -231,7 +235,25 @@ export function App() {
         loadCopyMode(),
         loadAreaSelectScope(),
       ]);
-      if (cancelled) return;
+      if (cancelled) {
+        logger.log('options 配置加载已取消');
+        return;
+      }
+      const normalizedScope = normalizeAreaSelectScope(storedAreaScope);
+      logger.log('options 配置加载完成', {
+        pick: storedPick ?? DEFAULT_SHORTCUT,
+        area: storedArea ?? DEFAULT_AREA_SHORTCUT,
+        clear: storedClear ?? DEFAULT_CLEAR_SHORTCUT,
+        screenshot: storedScreenshot ?? DEFAULT_SCREENSHOT_SHORTCUT,
+        copyMode: storedCopyMode,
+        areaSelectScope: normalizedScope,
+        usedDefaults: {
+          pick: !storedPick,
+          area: !storedArea,
+          clear: !storedClear,
+          screenshot: !storedScreenshot,
+        },
+      });
       setSaved({
         pick: storedPick ?? { ...DEFAULT_SHORTCUT },
         area: storedArea ?? { ...DEFAULT_AREA_SHORTCUT },
@@ -239,7 +261,7 @@ export function App() {
         screenshot: storedScreenshot ?? { ...DEFAULT_SCREENSHOT_SHORTCUT },
       });
       setCopyMode(storedCopyMode);
-      setAreaScope(normalizeAreaSelectScope(storedAreaScope));
+      setAreaScope(normalizedScope);
       setLoaded(true);
     })();
     return () => {
@@ -249,9 +271,11 @@ export function App() {
 
   const changeCopyMode = useCallback(async (next: CopyMode): Promise<void> => {
     if (next === copyMode || modeSaving) return;
+    logger.log('changeCopyMode 开始', { from: copyMode, to: next });
     setModeSaving(true);
     const ok = await saveCopyMode(next);
     setModeSaving(false);
+    logger.log('changeCopyMode 保存结果', { next, ok });
     if (ok) {
       setCopyMode(next);
       const label = COPY_MODE_OPTIONS.find((option) => option.value === next)?.title ?? next;
@@ -266,9 +290,11 @@ export function App() {
 
   const changeAreaScope = useCallback(async (next: AreaSelectScope): Promise<void> => {
     if (next === areaScope || areaScopeSaving) return;
+    logger.log('changeAreaScope 开始', { from: areaScope, to: next });
     setAreaScopeSaving(true);
     const ok = await saveAreaSelectScope(next);
     setAreaScopeSaving(false);
+    logger.log('changeAreaScope 保存结果', { next, ok });
     if (ok) {
       setAreaScope(next);
       const label = AREA_SCOPE_OPTIONS.find((option) => option.value === next)?.title ?? next;
@@ -329,9 +355,11 @@ export function App() {
       candidate: ShortcutConfig,
       successMessage?: string,
     ): Promise<void> => {
+      logger.log('commitShortcut 开始保存', { action, candidate });
       setSaving(true);
       const ok = await SHORTCUT_SAVERS[action](candidate);
       setSaving(false);
+      logger.log('commitShortcut 保存结果', { action, ok });
       if (ok) {
         const next = { ...candidate };
         setSaved((previous) => ({ ...previous, [action]: next }));
@@ -358,6 +386,7 @@ export function App() {
       event.stopPropagation();
 
       if (event.key === 'Escape') {
+        logger.log('录制快捷键：Esc 取消', { recording });
         setRecording(null);
         setRecordingPreview('');
         setFeedback(null);
@@ -374,6 +403,7 @@ export function App() {
       if (event.isComposing) return;
 
       if (!isSupportedShortcutCode(event.code)) {
+        logger.log('录制快捷键：不支持的按键', { code: event.code });
         setFeedback({
           tone: 'error',
           message: '不支持这个按键，请使用字母、数字或 F1–F12。',
@@ -383,6 +413,7 @@ export function App() {
 
       const candidate = shortcutFromKeyboardEvent(event);
       if (!candidate) {
+        logger.log('录制快捷键：缺少主修饰键', { code: event.code });
         setFeedback({
           tone: 'error',
           message: '快捷键至少需要包含 Ctrl、Alt 或 Cmd 中的一个。',
@@ -390,6 +421,7 @@ export function App() {
         return;
       }
       if (isReservedShortcut(candidate)) {
+        logger.log('录制快捷键：浏览器/系统保留组合', { candidate });
         setFeedback({
           tone: 'error',
           message: '这个组合被浏览器或系统保留，按下后不会到达网页，请换一个。',
@@ -397,6 +429,7 @@ export function App() {
         return;
       }
       if (isCommonEditingShortcut(candidate)) {
+        logger.log('录制快捷键：常用编辑组合', { candidate });
         setFeedback({
           tone: 'error',
           message: '这个组合常用于复制、粘贴或撤销，会覆盖网页的基础操作，请换一个。',
@@ -407,6 +440,10 @@ export function App() {
         (item) => item.id !== recording && shortcutEquals(saved[item.id], candidate),
       );
       if (duplicate) {
+        logger.log('录制快捷键：与已有快捷键冲突', {
+          candidate,
+          duplicateAction: duplicate.id,
+        });
         setFeedback({
           tone: 'error',
           message: `这个组合已被「${duplicate.title}」使用，请换一个。`,
@@ -415,6 +452,7 @@ export function App() {
       }
 
       const action = recording;
+      logger.log('录制快捷键成功', { action, candidate });
       setRecording(null);
       setRecordingPreview('');
       void commitShortcut(action, candidate);
@@ -440,6 +478,7 @@ export function App() {
     event: React.MouseEvent<HTMLButtonElement>,
     action: ShortcutAction,
   ): void => {
+    logger.log('开始录制快捷键', { action });
     event.currentTarget.blur();
     setRecording(action);
     setRecordingPreview('');
@@ -447,6 +486,7 @@ export function App() {
   };
 
   const cancelRecording = (): void => {
+    logger.log('取消录制快捷键', { recording });
     setRecording(null);
     setRecordingPreview('');
     setFeedback(null);
@@ -454,6 +494,7 @@ export function App() {
 
   const changeTab = (next: OptionsTabId): void => {
     if (next === activeTab) return;
+    logger.log('切换设置页 Tab', { from: activeTab, to: next });
     // 切换 Tab 时立即取消快捷键录制，避免键盘监听器继续拦截输入
     if (recording !== null) {
       cancelRecording();
@@ -482,6 +523,7 @@ export function App() {
   const handleReset = async (action: ShortcutAction): Promise<void> => {
     if (saving) return;
     const item = SHORTCUT_ITEMS.find((entry) => entry.id === action);
+    logger.log('恢复默认快捷键', { action, title: item?.title ?? action });
     setRecording(null);
     setRecordingPreview('');
     await commitShortcut(
