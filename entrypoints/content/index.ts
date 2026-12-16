@@ -2,6 +2,7 @@ import { defineContentScript } from 'wxt/utils/define-content-script';
 import { createShadowRootUi } from 'wxt/utils/content-script-ui/shadow-root';
 import { browser } from 'wxt/browser';
 import { normalizeAreaSelectScope } from '../../core/area-select-scope';
+import { createLogger } from '../../core/logger';
 import { normalizeCopyMode } from '../../core/copy-mode';
 import {
   DEFAULT_AREA_SHORTCUT,
@@ -23,6 +24,8 @@ import type { CommandMessage, CommandResponse } from '../../core/types';
 import { AppController } from './app-controller';
 import { mountEditor } from './editor/mount';
 
+const logger = createLogger('content');
+
 export default defineContentScript({
   matches: ['<all_urls>'],
   runAt: 'document_idle',
@@ -30,6 +33,7 @@ export default defineContentScript({
   cssInjectionMode: 'ui',
 
   async main(ctx) {
+    logger.log('content script main 启动', { url: location.href, readyState: document.readyState });
     // 先读取快捷键、复制模式与范围选择策略再创建控制器，避免页面加载初期仍使用旧默认值
     const [
       shortcutConfig,
@@ -46,6 +50,14 @@ export default defineContentScript({
       loadCopyMode(),
       loadAreaSelectScope(),
     ]);
+    logger.log('content 初始配置加载完成', {
+      shortcut: shortcutConfig ?? DEFAULT_SHORTCUT,
+      areaShortcut: areaShortcutConfig ?? DEFAULT_AREA_SHORTCUT,
+      clearShortcut: clearShortcutConfig ?? DEFAULT_CLEAR_SHORTCUT,
+      screenshotShortcut: screenshotShortcutConfig ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      copyMode,
+      areaSelectScope,
+    });
     const controller = new AppController({
       shortcut: shortcutConfig ?? DEFAULT_SHORTCUT,
       areaShortcut: areaShortcutConfig ?? DEFAULT_AREA_SHORTCUT,
@@ -61,6 +73,7 @@ export default defineContentScript({
       areaName: string,
     ): void => {
       if (areaName !== 'local') return;
+      logger.log('storage 配置变更', { keys: Object.keys(changes) });
       const shortcutChange = changes[STORAGE_KEYS.shortcut];
       if (shortcutChange) {
         controller.setShortcut(normalizeShortcut(shortcutChange.newValue, DEFAULT_SHORTCUT));
@@ -104,10 +117,12 @@ export default defineContentScript({
       append: 'last',
       isolateEvents: true,
       onMount: (container, _shadow, shadowHost) => {
+        logger.log('Shadow Root UI onMount', { host: shadowHost.tagName?.toLowerCase() ?? 'unknown' });
         controller.attachPluginHost(shadowHost);
         return mountEditor(container, controller);
       },
       onRemove: (mounted) => {
+        logger.log('Shadow Root UI onRemove');
         mounted?.unmount();
         controller.destroy();
       },
@@ -118,13 +133,21 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener(
       (message: unknown, _sender, sendResponse: (response: CommandResponse) => void) => {
         if (!isCommandMessage(message)) return;
-        sendResponse(controller.handleCommand(message.command));
+        const response = controller.handleCommand(message.command);
+        logger.log('content 响应 runtime 命令', {
+          command: message.command,
+          ok: response.ok,
+          mode: response.mode ?? controller.mode,
+          errorCode: response.ok ? null : response.errorCode ?? null,
+        });
+        sendResponse(response);
         return true;
       },
     );
 
     // 页面卸载（关闭/刷新/切走）前退出选择模式，避免残留的全局事件监听
     ctx.addEventListener(window, 'pagehide', () => {
+      logger.log('pagehide：退出选择模式');
       controller.stopPicking();
       controller.stopAreaSelecting();
     });

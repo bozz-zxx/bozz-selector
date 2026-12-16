@@ -3,7 +3,10 @@ import {
   EDITOR_ANCHOR_GAP_BELOW,
   EDITOR_ANCHOR_VIEWPORT_MARGIN,
 } from '../../../core/constants';
+import { createLogger } from '../../../core/logger';
 import { clamp } from '../../../core/utils';
+
+const logger = createLogger('positioning');
 
 /** 所选元素在视口中的位置（DOMRect 的纯数据子集） */
 export interface AnchorRect {
@@ -56,18 +59,36 @@ export function computeAnchoredPosition(
   const left = Math.round(clamp(rect.left + rect.width / 2 - width / 2, margin, maxLeft));
 
   const belowTop = rect.bottom + EDITOR_ANCHOR_GAP_BELOW;
-  if (belowTop + height <= geometry.viewportHeight - margin) {
-    return { left, top: Math.round(belowTop), placement: 'below' };
-  }
-
   const aboveBottom = rect.top - EDITOR_ANCHOR_GAP_ABOVE;
   const aboveTop = aboveBottom - height;
+  logger.log('computeAnchoredPosition 计算', {
+    rect,
+    geometry,
+    margin,
+    width,
+    height,
+    maxLeft,
+    left,
+    belowTop,
+    aboveBottom,
+    aboveTop,
+    spaceBelow: geometry.viewportHeight - margin - belowTop,
+    spaceAbove: rect.top - EDITOR_ANCHOR_GAP_ABOVE - margin,
+  });
+  if (belowTop + height <= geometry.viewportHeight - margin) {
+    const result = { left, top: Math.round(belowTop), placement: 'below' as const };
+    logger.log('computeAnchoredPosition 结果', { ...result, reason: '下方空间足够' });
+    return result;
+  }
+
   if (aboveTop >= margin) {
-    return {
+    const result = {
       left,
       bottom: Math.round(geometry.viewportHeight - aboveBottom),
-      placement: 'above',
+      placement: 'above' as const,
     };
+    logger.log('computeAnchoredPosition 结果', { ...result, reason: '下方空间不足，翻转到上方' });
+    return result;
   }
 
   // 上下都放不下（元素几乎占满视口）：优先保证输入框完整可见
@@ -76,5 +97,7 @@ export function computeAnchoredPosition(
     margin,
     Math.max(geometry.viewportHeight - height - margin, margin),
   );
-  return { left, top: Math.round(top), placement: 'below' };
+  const result = { left, top: Math.round(top), placement: 'below' as const };
+  logger.log('computeAnchoredPosition 结果', { ...result, reason: '上下空间均不足，夹紧到视口内' });
+  return result;
 }

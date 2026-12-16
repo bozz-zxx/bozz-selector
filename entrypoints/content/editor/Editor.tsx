@@ -4,7 +4,8 @@ import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BrandZMark } from '../../../core/brand-logo';
-import { SAVE_DEBOUNCE_MS } from '../../../core/constants';
+import { EDITOR_CONTENT_VERTICAL_PADDING, SAVE_DEBOUNCE_MS } from '../../../core/constants';
+import { createLogger } from '../../../core/logger';
 import { collectElementBlockIds } from '../../../core/prompt-builder';
 import { getPageKey, loadEditorContent, saveEditorContent } from '../../../core/storage';
 import type { AppMode } from '../../../core/types';
@@ -15,17 +16,23 @@ import { ElementBlock } from './extensions/ElementBlock';
 import { ImeAnchor } from './extensions/ImeAnchor';
 import { PagePathTag } from './extensions/PagePathTag';
 import { ScreenshotBlock } from './extensions/ScreenshotBlock';
+import { clampContentHeightToMaxCapsule } from './height';
 import { subscribePagePathChanges } from './page-path-sync';
+
+const logger = createLogger('editor');
 
 export interface EditorWindowProps {
   controller: AppController;
   mode: AppMode;
+  /** 外层窗口最大总高度（px），用于收敛高度上报并让正文区域在超过后内部滚动 */
+  maxCapsuleHeight: number;
   onContentHeightChange: (height: number) => void;
 }
 
 export function EditorWindow({
   controller,
   mode,
+  maxCapsuleHeight,
   onContentHeightChange,
 }: EditorWindowProps) {
   const [pageKey] = useState(() => getPageKey(location.href));
@@ -43,6 +50,11 @@ export function EditorWindow({
   const saveDebounced = useMemo(
     () =>
       debounce((doc: JSONContent) => {
+        logger.log('保存编辑器内容', {
+          pageKey,
+          topLevelNodes: Array.isArray(doc.content) ? doc.content.length : 0,
+          jsonLength: JSON.stringify(doc).length,
+        });
         void saveEditorContent(pageKey, doc);
       }, SAVE_DEBOUNCE_MS),
     [pageKey],
@@ -89,6 +101,12 @@ export function EditorWindow({
           !view.composing &&
           event.keyCode !== 229
         ) {
+          logger.log('handleKeyDown Enter -> 复制并关闭', {
+            shiftKey: event.shiftKey,
+            isComposing: event.isComposing,
+            composing: view.composing,
+            keyCode: event.keyCode,
+          });
           event.preventDefault();
           void controller.copyPrompt({ closeOnSuccess: true });
           return true;
@@ -96,31 +114,110 @@ export function EditorWindow({
         return false;
       },
     },
-    onUpdate: ({ editor: instance }) => {
+    onUpdate: ({ editor: instance, transaction }) => {
       const json = instance.getJSON();
-      controller.syncSelectedBlocks(collectElementBlockIds(json));
+      const blockIds = collectElementBlockIds(json);
+      logger.log('onUpdate', {
+        docChanged: transaction?.docChanged ?? null,
+        steps: transaction?.steps?.length ?? null,
+        docSize: instance.state.doc.content.size,
+        textLength: instance.state.doc.textContent.length,
+        nodeCount: instance.state.doc.childCount,
+        blockIdCount: blockIds.length,
+        paragraphCount: Array.isArray(json.content) ? json.content.length : 0,
+        selection: {
+          from: instance.state.selection.from,
+          to: instance.state.selection.to,
+          empty: instance.state.selection.empty,
+        },
+        compositionMeta: transaction?.getMeta('composition') ?? null,
+        uiEvent: transaction?.getMeta('uiEvent') ?? null,
+        composing: instance.view.composing,
+        hasFocus: instance.view.hasFocus(),
+      });
+      controller.syncSelectedBlocks(blockIds);
       if (loadedRef.current) {
         saveDebounced(json);
+      } else {
+        logger.log('onUpdate 跳过保存：历史内容尚未恢复完成', {
+          docSize: instance.state.doc.content.size,
+        });
       }
+    },
+    onSelectionUpdate: ({ editor: instance, transaction }) => {
+      const selection = instance.state.selection;
+      logger.log('onSelectionUpdate', {
+        selectionType: selection.constructor.name,
+        from: selection.from,
+        to: selection.to,
+        empty: selection.empty,
+        docSize: instance.state.doc.content.size,
+        composing: instance.view.composing,
+        hasFocus: instance.view.hasFocus(),
+        transactionDocChanged: transaction?.docChanged ?? null,
+        transactionSelectionSet: transaction?.selectionSet ?? null,
+      });
+    },
+    onTransaction: ({ editor: instance, transaction }) => {
+      if (!transaction.docChanged && !transaction.selectionSet) return;
+      logger.log('onTransaction', {
+        docChanged: transaction.docChanged,
+        selectionSet: transaction.selectionSet,
+        steps: transaction.steps.length,
+        docSizeBefore: transaction.before.content.size,
+        docSizeAfter: instance.state.doc.content.size,
+        selectionAfter: {
+          from: instance.state.selection.from,
+          to: instance.state.selection.to,
+          empty: instance.state.selection.empty,
+        },
+        compositionMeta: transaction.getMeta('composition') ?? null,
+        uiEvent: transaction.getMeta('uiEvent') ?? null,
+        composing: instance.view.composing,
+        hasFocus: instance.view.hasFocus(),
+      });
     },
   });
 
   // 挂载编辑器实例并恢复当前页面的历史内容
   useEffect(() => {
     if (!editor) return;
+    logger.log('编辑器挂载：attachEditor', {
+      pageKey,
+      docSize: editor.state.doc.content.size,
+    });
     controller.attachEditor(editor);
 
     let cancelled = false;
     void (async () => {
       const stored = await loadEditorContent(pageKey);
-      if (cancelled) return;
+      if (cancelled) {
+        logger.log('恢复历史内容已取消（组件卸载）', { pageKey });
+        return;
+      }
+      logger.log('加载页面历史内容结果', {
+        pageKey,
+        found: Boolean(stored),
+        nodeCount: stored?.doc?.content?.length ?? 0,
+      });
       if (stored) {
         editor.commands.setContent(stored.doc, false);
+        logger.log('已恢复历史内容', {
+          pageKey,
+          docSize: editor.state.doc.content.size,
+          selection: {
+            from: editor.state.selection.from,
+            to: editor.state.selection.to,
+            empty: editor.state.selection.empty,
+          },
+        });
       }
       loadedRef.current = true;
+      logger.log('loadedRef 置为 true，后续 onUpdate 将保存');
     })();
 
     return () => {
+      logger.log('编辑器卸载：flush 并 detachEditor', { pageKey });
       cancelled = true;
       saveDebounced.flush();
       controller.detachEditor(editor);
@@ -129,7 +226,10 @@ export function EditorWindow({
 
   // 页面关闭/刷新前尽可能落盘
   useEffect(() => {
-    const handlePageHide = () => saveDebounced.flush();
+    const handlePageHide = () => {
+      logger.log('pagehide：flush 编辑器内容');
+      saveDebounced.flush();
+    };
     window.addEventListener('pagehide', handlePageHide);
     return () => {
       window.removeEventListener('pagehide', handlePageHide);
@@ -150,43 +250,142 @@ export function EditorWindow({
     const dom = editor.view.dom as HTMLElement;
     const content = contentRef.current;
     const toolbar = toolbarRef.current;
-    if (!content || !toolbar) return;
+    logger.log('初始化高度 ResizeObserver', {
+      pageKey,
+      hasDom: Boolean(dom),
+      hasContent: Boolean(content),
+      hasToolbar: Boolean(toolbar),
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+    });
+    if (!content || !toolbar) {
+      logger.warn('高度测量跳过：滚动容器或工具栏尚未挂载', {
+        hasContent: Boolean(content),
+        hasToolbar: Boolean(toolbar),
+      });
+      return;
+    }
     let lastHeight = 0;
-    const measure = () => {
+    let measureCount = 0;
+    const measure = (source: string) => {
+      measureCount += 1;
       // 正文滚动容器在高度受限时会收缩滚动，这里按编辑区自然高度 + 容器垂直内边距计算
-      const style = getComputedStyle(content);
-      const paddingY =
-        (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-      const editorHeight = dom.getBoundingClientRect().height;
-      const toolbarHeight = Math.ceil(toolbar.getBoundingClientRect().height);
-      const height = Math.ceil(editorHeight + paddingY) + toolbarHeight;
+      const contentStyle = getComputedStyle(content);
+      const domStyle = getComputedStyle(dom);
+      const paddingTop = parseFloat(contentStyle.paddingTop) || 0;
+      const paddingBottom = parseFloat(contentStyle.paddingBottom) || 0;
+      const paddingY = paddingTop + paddingBottom;
+      const editorRect = dom.getBoundingClientRect();
+      const toolbarRect = toolbar.getBoundingClientRect();
+      const contentRect = content.getBoundingClientRect();
+      const editorHeight = editorRect.height;
+      const toolbarHeight = Math.ceil(toolbarRect.height);
+      const naturalHeight = Math.ceil(editorHeight + paddingY) + toolbarHeight;
+      const height = clampContentHeightToMaxCapsule(naturalHeight, maxCapsuleHeight);
+      const maxReportedHeight = Math.max(
+        maxCapsuleHeight - EDITOR_CONTENT_VERTICAL_PADDING,
+        0,
+      );
+      const heightClamped = naturalHeight > maxReportedHeight;
+      const metrics = {
+        source,
+        measureCount,
+        editorHeight,
+        editorRectHeight: editorRect.height,
+        editorRectWidth: editorRect.width,
+        paddingTop,
+        paddingBottom,
+        paddingY,
+        toolbarHeight,
+        toolbarRectHeight: toolbarRect.height,
+        naturalHeight,
+        maxCapsuleHeight,
+        maxReportedHeight,
+        totalHeight: height,
+        heightClamped,
+        lastHeight,
+        contentClientHeight: content.clientHeight,
+        contentScrollHeight: content.scrollHeight,
+        contentRectHeight: contentRect.height,
+        contentRectWidth: contentRect.width,
+        contentOverflowY: contentStyle.overflowY,
+        contentMaxHeight: contentStyle.maxHeight,
+        contentCanScroll: content.scrollHeight > content.clientHeight + 1,
+        domClientHeight: dom.clientHeight,
+        domScrollHeight: dom.scrollHeight,
+        domLineHeight: domStyle.lineHeight,
+        domFontSize: domStyle.fontSize,
+        paragraphCount: editor.state.doc.childCount,
+        docSize: editor.state.doc.content.size,
+        windowHeight: window.innerHeight,
+      };
       if (height > 0 && height !== lastHeight) {
         lastHeight = height;
+        logger.log('measure 高度变化 -> 通知外层', metrics);
         onContentHeightChange(height);
+      } else {
+        logger.log('measure 跳过通知', {
+          ...metrics,
+          reason: height <= 0 ? '高度非正数' : heightClamped ? '已超过最大高度（正文内部滚动）' : '与 lastHeight 相同（去重）',
+        });
       }
     };
-    measure();
-    const observer = new ResizeObserver(measure);
+    measure('initial');
+    const observer = new ResizeObserver((entries) => {
+      logger.log('ResizeObserver 触发', {
+        entryCount: entries.length,
+        targets: entries.map((entry) =>
+          entry.target === dom
+            ? 'editor-dom'
+            : entry.target === toolbar
+              ? 'toolbar'
+              : 'other',
+        ),
+        contentBoxSizes: entries.map((entry) => {
+          const box = Array.isArray(entry.contentBoxSize)
+            ? entry.contentBoxSize[0]
+            : entry.contentBoxSize;
+          return box
+            ? { inlineSize: box.inlineSize, blockSize: box.blockSize }
+            : null;
+        }),
+      });
+      measure('resize-observer');
+    });
     observer.observe(dom);
     observer.observe(toolbar);
-    return () => observer.disconnect();
-  }, [editor, onContentHeightChange]);
+    return () => {
+      logger.log('断开高度 ResizeObserver', { pageKey, lastHeight, measureCount });
+      observer.disconnect();
+    };
+  }, [editor, onContentHeightChange, pageKey, maxCapsuleHeight]);
 
   const handleInsertPagePath = useCallback(() => {
     const current = controller.getCurrentPagePath();
+    logger.log('点击插入页面路径', { path: current });
     setPagePath(current);
     controller.insertPagePath(current);
   }, [controller]);
 
   const handleCopy = useCallback(async () => {
-    await controller.copyPrompt();
+    logger.log('点击复制按钮');
+    const result = await controller.copyPrompt();
+    logger.log('复制按钮结果', {
+      ok: result.ok,
+      errorCode: result.ok ? null : result.errorCode,
+      charCount: result.ok ? result.charCount : null,
+    });
   }, [controller]);
 
   const handleSaveScreenshot = useCallback(async () => {
+    logger.log('点击保存截图按钮', {
+      capturingScreenshot,
+      hasScreenshotTarget: controller.hasScreenshotTarget(),
+    });
     if (capturingScreenshot || !controller.hasScreenshotTarget()) return;
     setCapturingScreenshot(true);
     try {
-      await controller.captureScreenshotForLastSelected();
+      const ok = await controller.captureScreenshotForLastSelected();
+      logger.log('保存截图按钮结果', { ok });
     } finally {
       setCapturingScreenshot(false);
     }

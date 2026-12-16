@@ -1,5 +1,8 @@
 import { HIGHLIGHT_Z_INDEX } from '../../../core/constants';
+import { createLogger, describeElement, describeError } from '../../../core/logger';
 import { clamp } from '../../../core/utils';
+
+const logger = createLogger('highlight-layer');
 
 /**
  * 元素选择模式下的高亮层。
@@ -17,22 +20,35 @@ export class HighlightLayer {
 
   show(target: Element): void {
     if (!target || !target.isConnected) {
+      logger.log('show 跳过：目标不存在或已移除', { target: describeElement(target) });
       this.hide();
       return;
     }
     if (target === this.doc.documentElement) {
+      logger.log('show 跳过：目标为 documentElement');
       this.hide();
       return;
     }
 
     const rect = target.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) {
+      logger.log('show 跳过：目标尺寸为 0', { target: describeElement(target) });
       this.hide();
       return;
     }
 
     this.ensureCreated();
     this.target = target;
+    logger.log('show 渲染高亮', {
+      target: describeElement(target),
+      rect: {
+        left: Math.round(rect.left),
+        top: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+      },
+      boxConnected: Boolean(this.box?.isConnected),
+    });
     this.render(rect, target);
   }
 
@@ -40,6 +56,7 @@ export class HighlightLayer {
   refresh(): void {
     if (!this.target) return;
     if (!this.target.isConnected) {
+      logger.log('refresh 目标已移除，隐藏高亮', { target: describeElement(this.target) });
       this.hide();
       return;
     }
@@ -47,12 +64,16 @@ export class HighlightLayer {
   }
 
   hide(): void {
+    if (this.target) {
+      logger.log('hide 隐藏高亮', { target: describeElement(this.target) });
+    }
     this.target = null;
     if (this.box) this.box.style.display = 'none';
     if (this.label) this.label.style.display = 'none';
   }
 
   destroy(): void {
+    logger.log('destroy 销毁高亮层');
     this.target = null;
     this.box?.remove();
     this.label?.remove();
@@ -64,7 +85,10 @@ export class HighlightLayer {
     if (this.box?.isConnected && this.label?.isConnected) return;
 
     const container = this.doc.body ?? this.doc.documentElement;
-    if (!container) return;
+    if (!container) {
+      logger.warn('ensureCreated 无可用容器');
+      return;
+    }
 
     this.box = this.doc.createElement('div');
     this.box.setAttribute('data-vpb-highlight', 'box');
@@ -111,7 +135,10 @@ export class HighlightLayer {
   }
 
   private render(rect: DOMRect, target: Element): void {
-    if (!this.box || !this.label) return;
+    if (!this.box || !this.label) {
+      logger.warn('render 缺少高亮 DOM 节点');
+      return;
+    }
 
     const box = this.box;
     const label = this.label;

@@ -1,6 +1,9 @@
 import { browser } from 'wxt/browser';
 import { copyTextToClipboard } from '../../core/clipboard';
+import { createLogger, describeError } from '../../core/logger';
 import type { AppMode, CommandResponse, ExtensionCommand } from '../../core/types';
+
+const logger = createLogger('popup-actions');
 
 export type PopupFeedbackTone = 'success' | 'info' | 'error';
 
@@ -22,8 +25,15 @@ export async function sendCommand(command: ExtensionCommand): Promise<CommandRes
       type: 'vpb:command',
       command,
     })) as CommandResponse | undefined;
+    logger.log('sendCommand 结果', {
+      command,
+      ok: response?.ok ?? false,
+      mode: response?.mode ?? null,
+      errorCode: response?.ok ? null : response?.errorCode ?? 'no-response',
+    });
     return response ?? { ok: false, errorCode: 'no-response', error: '插件后台无响应' };
-  } catch {
+  } catch (error) {
+    logger.warn('sendCommand 异常', { command, error: describeError(error) });
     return { ok: false, errorCode: 'no-response', error: '无法连接扩展后台' };
   }
 }
@@ -38,6 +48,7 @@ export async function fetchPageMode(): Promise<AppMode | null> {
 export async function triggerPickAction(
   currentMode: AppMode | null,
 ): Promise<PopupActionResult> {
+  logger.log('triggerPickAction', { currentMode });
   if (currentMode === 'selecting') {
     const response = await sendCommand('stop-picking');
     if (response.ok) {
@@ -81,8 +92,13 @@ export async function triggerPickAction(
 export async function triggerCopyAction(
   copyWriter: (text: string) => Promise<boolean> = copyTextToClipboard,
 ): Promise<PopupActionResult> {
+  logger.log('triggerCopyAction 开始');
   const prepared = await sendCommand('prepare-copy');
   if (!prepared.ok) {
+    logger.log('triggerCopyAction prepare-copy 失败', {
+      errorCode: prepared.errorCode ?? null,
+      error: prepared.error ?? null,
+    });
     const isInfo =
       prepared.errorCode === 'editor-closed' || prepared.errorCode === 'empty-content';
     return {
@@ -105,7 +121,12 @@ export async function triggerCopyAction(
     };
   }
 
+  logger.log('triggerCopyAction 准备成功', {
+    copyTextLength: prepared.copyText.length,
+    charCount: prepared.charCount ?? null,
+  });
   const copied = await copyWriter(prepared.copyText);
+  logger.log('triggerCopyAction 写剪贴板', { copied });
   if (!copied) {
     return {
       ok: false,
@@ -126,10 +147,12 @@ export async function triggerCopyAction(
 
 /** 点击「设置」：打开扩展的快捷键设置页 */
 export async function triggerOpenSettingsAction(): Promise<PopupActionResult> {
+  logger.log('triggerOpenSettingsAction 打开设置页');
   try {
     await browser.runtime.openOptionsPage();
     return { ok: true, shouldClose: false };
-  } catch {
+  } catch (error) {
+    logger.warn('triggerOpenSettingsAction 失败', { error: describeError(error) });
     return {
       ok: false,
       feedback: { tone: 'error', message: '无法打开设置页' },

@@ -3,6 +3,7 @@ import {
   AREA_SELECT_AUTOSCROLL_MAX_SPEED,
   AREA_SELECT_AUTOSCROLL_MIN_SPEED,
 } from '../../../core/constants';
+import { createLogger, describeElement } from '../../../core/logger';
 import type { AreaSelectScope } from '../../../core/types';
 
 /**
@@ -42,6 +43,8 @@ export interface CollectAreaCandidatesOptions {
    */
   scrollOffset?: { x: number; y: number };
 }
+
+const logger = createLogger('area-selection');
 
 /** 永远不参与框选的元数据 / 文档根元素 */
 const IGNORED_TAGS = new Set([
@@ -317,7 +320,10 @@ export function collectAreaCandidates(
   const doc = options.doc ?? document;
   const body = doc.body;
   const root = options.root ?? body;
-  if (!root) return [];
+  if (!root) {
+    logger.warn('collectAreaCandidates 无可用根容器');
+    return [];
+  }
   const viewport = options.viewport ?? getViewport(doc);
   const pluginRoot = options.pluginRoot ?? null;
   const offsetX = options.scrollOffset?.x ?? 0;
@@ -339,6 +345,13 @@ export function collectAreaCandidates(
         : viewportRect;
     result.push({ element, rect });
   }
+  logger.log('collectAreaCandidates 完成', {
+    root: describeElement(root),
+    viewport,
+    scrollOffset: { x: offsetX, y: offsetY },
+    scanned: elements.length,
+    candidates: result.length,
+  });
   return result;
 }
 
@@ -366,7 +379,16 @@ export function selectAreaElementsFromCandidates(
   const intersecting = candidates.filter((candidate) =>
     rectsIntersect(candidate.rect, selectionRect),
   );
-  if (intersecting.length === 0) return [];
+  if (intersecting.length === 0) {
+    logger.log('selectAreaElementsFromCandidates 无相交候选', {
+      candidates: candidates.length,
+      selectionRect,
+      scope,
+      selectionWidth: rectWidth(selectionRect),
+      selectionHeight: rectHeight(selectionRect),
+    });
+    return [];
+  }
 
   const containedSet = new Set<Element>();
   for (const candidate of intersecting) {
@@ -415,7 +437,18 @@ export function selectAreaElementsFromCandidates(
   }
 
   const elements = hitCandidates.map((candidate) => candidate.element);
-  return scope === 'all' ? dedupeInDocumentOrder(elements) : filterTopLevelElements(elements);
+  const result = scope === 'all' ? dedupeInDocumentOrder(elements) : filterTopLevelElements(elements);
+  logger.log('selectAreaElementsFromCandidates 结果', {
+    candidates: candidates.length,
+    intersecting: intersecting.length,
+    contained: contained.length,
+    hitCandidates: hitCandidates.length,
+    scope,
+    resultCount: result.length,
+    selectionRect,
+    resultLabels: result.slice(0, 12).map((element) => describeElement(element)),
+  });
+  return result;
 }
 
 export function selectAreaElements(

@@ -3,7 +3,10 @@ import { extractCompactHtml } from '../../../core/html-compactor';
 import { isCssResourceElement, stripCssAttributes } from '../../../core/html-sanitizer';
 import { extractKeyStyles } from '../../../core/style-extractor';
 import type { ElementSnapshot } from '../../../core/types';
+import { createLogger, describeElement, describeError } from '../../../core/logger';
 import { createId } from '../../../core/utils';
+
+const logger = createLogger('extractor');
 
 export function extractElementText(element: Element): string {
   let text = '';
@@ -80,7 +83,11 @@ export function extractElementHtml(element: Element): string {
     }
     if (truncated) html += '\n…（HTML 已截断）';
     return html;
-  } catch {
+  } catch (error) {
+    logger.warn('extractElementHtml 异常', {
+      target: describeElement(element),
+      error: describeError(error),
+    });
     return '';
   }
 }
@@ -107,10 +114,13 @@ function getPageTitle(element: Element): string {
  */
 export function extractElementSnapshot(element: Element): ElementSnapshot {
   if (!element || !element.isConnected) {
+    logger.warn('extractElementSnapshot 失败：目标元素已从页面中移除', {
+      target: describeElement(element),
+    });
     throw new Error('目标元素已从页面中移除');
   }
 
-  return {
+  const snapshot: ElementSnapshot = {
     id: createId(),
     tagName: element.tagName.toLowerCase(),
     elementId: element.id || '',
@@ -122,4 +132,15 @@ export function extractElementSnapshot(element: Element): ElementSnapshot {
     pageTitle: getPageTitle(element),
     timestamp: Date.now(),
   };
+  logger.log('extractElementSnapshot 完成', {
+    target: describeElement(element),
+    snapshotId: snapshot.id,
+    tagName: snapshot.tagName,
+    textLength: snapshot.text.length,
+    htmlLength: snapshot.html.length,
+    cssLength: snapshot.cssStyles?.length ?? 0,
+    compactHtmlLength: snapshot.compactHtml?.length ?? 0,
+    htmlTruncated: snapshot.html.includes('HTML 已截断'),
+  });
+  return snapshot;
 }

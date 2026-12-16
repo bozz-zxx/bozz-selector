@@ -4,7 +4,10 @@ import {
   SCREENSHOT_THUMBNAIL_MAX_HEIGHT,
   SCREENSHOT_THUMBNAIL_MAX_WIDTH,
 } from '../../../core/constants';
+import { createLogger, describeElement, describeError } from '../../../core/logger';
 import type { CaptureVisibleTabResponse } from '../../../core/types';
+
+const logger = createLogger('screenshot');
 
 export interface ViewportRectLike {
   left: number;
@@ -226,7 +229,23 @@ export async function captureElementScreenshot(
     throw new Error('目标元素已从页面中移除');
   }
   const padding = options.padding ?? SCREENSHOT_PADDING_PX;
+  logger.log('captureElementScreenshot 开始', {
+    target: describeElement(element),
+    padding,
+    pluginRoot: describeElement(options.pluginRoot),
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+    scroll: { x: window.scrollX, y: window.scrollY },
+  });
+  const rectBeforeScroll = element.getBoundingClientRect();
   ensureElementInViewport(element, padding);
+  logger.log('ensureElementInViewport 完成', {
+    rectBefore: {
+      left: Math.round(rectBeforeScroll.left),
+      top: Math.round(rectBeforeScroll.top),
+      width: Math.round(rectBeforeScroll.width),
+      height: Math.round(rectBeforeScroll.height),
+    },
+  });
   await waitForPaint();
 
   const restoreUi = hideUiForCapture(options.pluginRoot ? [options.pluginRoot] : []);
@@ -235,13 +254,22 @@ export async function captureElementScreenshot(
     const viewport: ViewportSize = { width: window.innerWidth, height: window.innerHeight };
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
+      logger.warn('captureElementScreenshot 目标元素不可见', {
+        target: describeElement(element),
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      });
       throw new Error('目标元素当前不可见，无法截图');
     }
 
+    logger.log('请求 background 捕获可见区域', { rect: { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) } });
     const response = (await browser.runtime.sendMessage({
       type: 'vpb:capture-visible-tab',
     })) as CaptureVisibleTabResponse | undefined;
     if (!response?.ok || !response.dataUrl) {
+      logger.warn('captureElementScreenshot 获取可见区域失败', {
+        ok: response?.ok ?? null,
+        error: response?.error ?? null,
+      });
       throw new Error(response?.error || '无法获取当前标签页截图');
     }
 
@@ -262,6 +290,14 @@ export async function captureElementScreenshot(
     const { x: sx, y: sy, width: sw, height: sh } = pixelCrop;
 
     const thumbnail = computeThumbnailSize(crop.width, crop.height);
+    logger.log('captureElementScreenshot 裁剪参数', {
+      image: { naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight },
+      viewport,
+      crop,
+      scale: { x: scaleX, y: scaleY },
+      pixelCrop,
+      thumbnail,
+    });
     const canvas = document.createElement('canvas');
     canvas.width = thumbnail.width;
     canvas.height = thumbnail.height;
@@ -273,12 +309,24 @@ export async function captureElementScreenshot(
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    logger.log('captureElementScreenshot 完成', {
+      dataUrlLength: dataUrl.length,
+      width: thumbnail.width,
+      height: thumbnail.height,
+    });
     return {
       dataUrl,
       width: thumbnail.width,
       height: thumbnail.height,
     };
+  } catch (error) {
+    logger.error('captureElementScreenshot 失败', {
+      target: describeElement(element),
+      error: describeError(error),
+    });
+    throw error;
   } finally {
     restoreUi();
+    logger.log('captureElementScreenshot 恢复临时隐藏的 UI');
   }
 }

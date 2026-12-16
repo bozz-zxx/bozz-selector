@@ -25,6 +25,7 @@ import type {
   ToastMessage,
   ToastTone,
 } from '../../core/types';
+import { createLogger, describeElement, describeError } from '../../core/logger';
 import { createId } from '../../core/utils';
 import { extractElementSnapshot } from './extractor/dom-extractor';
 import { ElementPicker, type ElementPickOptions } from './picker/element-picker';
@@ -120,6 +121,8 @@ export interface AppControllerOptions {
     options: { pluginRoot?: Element | null },
   ) => Promise<ScreenshotCaptureResult>;
 }
+
+const logger = createLogger('controller');
 
 /** 计算框选结果在视口中的联合包围盒，供输入框锚定定位；无效时回退到选区矩形 */
 function computeAreaAnchor(elements: Element[], fallback: SelectionRect): PickAnchor {
@@ -244,6 +247,15 @@ export class AppController {
         onCancel: () => this.stopAreaSelecting(),
       });
     this.keydownHandler = this.handleKeyDown;
+    logger.log('controller 初始化', {
+      shortcut: this.shortcut,
+      areaShortcut: this.areaShortcut,
+      clearShortcut: this.clearShortcut,
+      screenshotShortcut: this.screenshotShortcut,
+      copyMode: this.copyMode,
+      areaSelectScope: this.areaSelectScope,
+      customPicker: Boolean(options.picker),
+    });
     document.addEventListener('keydown', this.keydownHandler, true);
     // 守护「程序化聚焦时浏览器把原生光标重置到段落开头」这一路径：
     // 选完元素后在窗口内监听原生选区变化，一旦光标被重置就恢复到最后一个标签之后。
@@ -281,32 +293,43 @@ export class AppController {
         this.selectedElements.set(blockId, element);
       }
     }
+    logger.log('syncSelectedBlocks', {
+      activeBlockIds: activeIds.size,
+      selectedElements: this.selectedElements.size,
+      knownElements: this.knownElements.size,
+      mode: this.modeValue,
+    });
     this.refreshSelectedOverlay();
   }
 
   /** 更新元素选择快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
   setShortcut(shortcut: ShortcutConfig): void {
     this.shortcut = normalizeShortcut(shortcut, DEFAULT_SHORTCUT);
+    logger.log('setShortcut', { shortcut: this.shortcut });
   }
 
   /** 更新范围选择快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
   setAreaShortcut(shortcut: ShortcutConfig): void {
     this.areaShortcut = normalizeShortcut(shortcut, DEFAULT_AREA_SHORTCUT);
+    logger.log('setAreaShortcut', { areaShortcut: this.areaShortcut });
   }
 
   /** 更新清空输入框快捷键配置 */
   setClearShortcut(shortcut: ShortcutConfig): void {
     this.clearShortcut = normalizeShortcut(shortcut, DEFAULT_CLEAR_SHORTCUT);
+    logger.log('setClearShortcut', { clearShortcut: this.clearShortcut });
   }
 
   /** 更新保存元素截图快捷键配置 */
   setScreenshotShortcut(shortcut: ShortcutConfig): void {
     this.screenshotShortcut = normalizeShortcut(shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
+    logger.log('setScreenshotShortcut', { screenshotShortcut: this.screenshotShortcut });
   }
 
   /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
   setCopyMode(copyMode: CopyMode): void {
     this.copyMode = normalizeCopyMode(copyMode);
+    logger.log('setCopyMode', { copyMode: this.copyMode });
   }
 
   getCopyMode(): CopyMode {
@@ -316,6 +339,7 @@ export class AppController {
   /** 更新范围选择层级策略；设置页保存后由 content script 通过 storage 变化调用 */
   setAreaSelectScope(scope: AreaSelectScope): void {
     this.areaSelectScope = normalizeAreaSelectScope(scope);
+    logger.log('setAreaSelectScope', { areaSelectScope: this.areaSelectScope });
   }
 
   getAreaSelectScope(): AreaSelectScope {
@@ -363,19 +387,33 @@ export class AppController {
 
   attachPluginHost(host: Element | null): void {
     this.pluginHost = host;
+    logger.log('attachPluginHost', { host: describeElement(host) });
   }
 
   attachEditor(editor: Editor): void {
     this.editor = editor;
+    logger.log('attachEditor', {
+      docSize: editor.state?.doc?.content?.size ?? null,
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+    });
   }
 
   detachEditor(editor: Editor): void {
-    if (this.editor === editor) this.editor = null;
+    const matched = this.editor === editor;
+    if (matched) this.editor = null;
+    logger.log('detachEditor', { matched, mode: this.modeValue });
   }
 
   setMode(mode: AppMode): void {
     if (mode === this.modeValue) return;
     const previousMode = this.modeValue;
+    logger.log('setMode', {
+      from: previousMode,
+      to: mode,
+      editorVisibleBefore: this.editorVisibleValue,
+      editorReady: Boolean(this.editor && !this.editor.isDestroyed),
+    });
     this.modeValue = mode;
 
     const selecting = mode === 'selecting';
@@ -408,11 +446,18 @@ export class AppController {
       // 输入框已隐藏，光标守护失去意义
       this.stopCaretGuard();
     }
+    logger.log('setMode 完成', {
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+      selecting,
+      areaSelecting,
+    });
     this.refreshSelectedOverlay();
     this.emit();
   }
 
   open(): void {
+    logger.log('open', { mode: this.modeValue, editorVisible: this.editorVisibleValue });
     if (this.modeValue === 'hidden') {
       this.setMode('editing');
     } else {
@@ -429,10 +474,12 @@ export class AppController {
   }
 
   toggle(): void {
+    logger.log('toggle', { mode: this.modeValue });
     this.setMode(this.modeValue === 'hidden' ? 'editing' : 'hidden');
   }
 
   togglePicking(): void {
+    logger.log('togglePicking', { mode: this.modeValue });
     if (this.modeValue === 'selecting') {
       this.stopPicking();
       return;
@@ -444,16 +491,19 @@ export class AppController {
   }
 
   startPicking(): void {
+    logger.log('startPicking', { mode: this.modeValue });
     this.setMode('selecting');
   }
 
   stopPicking(): void {
+    logger.log('stopPicking', { mode: this.modeValue, editorVisible: this.editorVisibleValue });
     if (this.modeValue !== 'selecting') return;
     // 若进入选择模式前输入框是隐藏的且本次未选中任何元素，退出选择时回到 hidden
     this.setMode(this.editorVisibleValue ? 'editing' : 'hidden');
   }
 
   toggleAreaSelecting(): void {
+    logger.log('toggleAreaSelecting', { mode: this.modeValue });
     if (this.modeValue === 'area-selecting') {
       this.stopAreaSelecting();
       return;
@@ -462,20 +512,38 @@ export class AppController {
   }
 
   startAreaSelecting(): void {
+    logger.log('startAreaSelecting', { mode: this.modeValue });
     this.setMode('area-selecting');
   }
 
   stopAreaSelecting(): void {
+    logger.log('stopAreaSelecting', { mode: this.modeValue, editorVisible: this.editorVisibleValue });
     if (this.modeValue !== 'area-selecting') return;
     // 若进入范围选择模式前输入框是隐藏的且本次未选中任何元素，退出时回到 hidden
     this.setMode(this.editorVisibleValue ? 'editing' : 'hidden');
   }
 
   clear(): void {
-    if (!this.editor || this.editor.isDestroyed) return;
+    if (!this.editor || this.editor.isDestroyed) {
+      logger.warn('clear 跳过：编辑器未就绪', {
+        mode: this.modeValue,
+        hasEditor: Boolean(this.editor),
+      });
+      return;
+    }
+    const beforeSize = this.editor.state?.doc?.content?.size ?? null;
+    logger.log('clear 开始', {
+      mode: this.modeValue,
+      docSize: beforeSize,
+      selectedElements: this.selectedElements.size,
+    });
     this.editor.chain().focus().clearContent(true).run();
     this.selectedElements.clear();
     this.refreshSelectedOverlay();
+    logger.log('clear 完成', {
+      docSize: this.editor.state?.doc?.content?.size ?? null,
+      selectedElements: this.selectedElements.size,
+    });
     this.emitToast('已清空编辑器，可使用 Ctrl+Z 撤销', 'success');
   }
 
@@ -484,7 +552,13 @@ export class AppController {
    * 供悬浮编辑器内复制与 popup 远程复制共同复用，保证规则完全一致。
    */
   prepareCopy(): PrepareCopyResult {
+    logger.log('prepareCopy 开始', {
+      mode: this.modeValue,
+      hasEditor: Boolean(this.editor && !this.editor.isDestroyed),
+      copyMode: this.copyMode,
+    });
     if (this.modeValue === 'hidden') {
+      logger.log('prepareCopy 失败：editor-closed');
       return {
         ok: false,
         errorCode: 'editor-closed',
@@ -494,6 +568,7 @@ export class AppController {
 
     const editor = this.editor;
     if (!editor || editor.isDestroyed) {
+      logger.log('prepareCopy 失败：editor-not-ready');
       return {
         ok: false,
         errorCode: 'editor-not-ready',
@@ -504,6 +579,7 @@ export class AppController {
     const doc = editor.getJSON();
     const promptText = buildPromptText(doc, this.copyMode);
     if (!promptText.trim()) {
+      logger.log('prepareCopy 失败：empty-content', { docSize: editor.state?.doc?.content?.size ?? null });
       return {
         ok: false,
         errorCode: 'empty-content',
@@ -516,6 +592,12 @@ export class AppController {
     const copyText = buildCopyText(promptText, this.getPagePath(), this.copyMode, {
       includePagePath: !hasPagePathTag(doc),
     });
+    logger.log('prepareCopy 成功', {
+      copyMode: this.copyMode,
+      promptLength: promptText.length,
+      copyTextLength: copyText.length,
+      charCount: promptText.length,
+    });
     return {
       ok: true,
       promptText,
@@ -527,8 +609,16 @@ export class AppController {
   /** 复制成功后的收尾：清空输入框并展示页面内 Toast */
   completeCopy(promptLength?: number): boolean {
     const editor = this.editor;
-    if (!editor || editor.isDestroyed) return false;
+    if (!editor || editor.isDestroyed) {
+      logger.warn('completeCopy 跳过：编辑器未就绪');
+      return false;
+    }
     const charCount = promptLength ?? buildPromptText(editor.getJSON(), this.copyMode).length;
+    logger.log('completeCopy', {
+      charCount,
+      passedPromptLength: promptLength ?? null,
+      docSizeBefore: editor.state?.doc?.content?.size ?? null,
+    });
     editor.commands.clearContent(true);
     this.selectedElements.clear();
     this.refreshSelectedOverlay();
@@ -538,13 +628,25 @@ export class AppController {
 
   /** 在页面上下文内执行完整复制流程（悬浮编辑器复制按钮及回车提交使用） */
   async copyPrompt(options?: { closeOnSuccess?: boolean }): Promise<CopyPromptResult> {
+    logger.log('copyPrompt 开始', {
+      mode: this.modeValue,
+      closeOnSuccess: Boolean(options?.closeOnSuccess),
+    });
     const prepared = this.prepareCopy();
     if (!prepared.ok) {
+      logger.log('copyPrompt 结束：准备失败', {
+        errorCode: prepared.errorCode,
+        error: prepared.error,
+      });
       this.emitToast(prepared.error, prepared.errorCode === 'empty-content' ? 'info' : 'error');
       return prepared;
     }
 
     const succeeded = await this.copyText(prepared.copyText);
+    logger.log('copyPrompt 写入剪贴板结果', {
+      succeeded,
+      copyTextLength: prepared.copyText.length,
+    });
     if (succeeded) {
       this.completeCopy(prepared.charCount);
       if (options?.closeOnSuccess) {
@@ -560,6 +662,7 @@ export class AppController {
 
   /** 执行来自 popup / background 的扩展指令 */
   handleCommand(command: ExtensionCommand): CommandResponse {
+    logger.log('handleCommand', { command, mode: this.modeValue });
     switch (command) {
       case 'get-state':
         return { ok: true, mode: this.modeValue };
@@ -614,11 +717,20 @@ export class AppController {
         return { ok: true, mode: this.modeValue };
       }
       default:
+        logger.warn('handleCommand 未知指令', { command });
         return { ok: true, mode: this.modeValue };
     }
   }
 
   insertSnapshot(snapshot: ElementSnapshot): boolean {
+    logger.log('insertSnapshot', {
+      blockId: snapshot.id,
+      tagName: snapshot.tagName,
+      textLength: snapshot.text?.length ?? 0,
+      htmlLength: snapshot.html?.length ?? 0,
+      compactHtmlLength: snapshot.compactHtml?.length ?? 0,
+      mode: this.modeValue,
+    });
     return this.appendInlineTagAtEnd({
       type: 'elementBlock',
       attrs: { blockId: snapshot.id, snapshot },
@@ -627,6 +739,14 @@ export class AppController {
 
   /** 把元素截图作为可删除的缩略图标签追加到文档末尾 */
   insertScreenshot(screenshot: ScreenshotSnapshot): boolean {
+    logger.log('insertScreenshot', {
+      blockId: screenshot.id,
+      tagName: screenshot.tagName,
+      width: screenshot.width,
+      height: screenshot.height,
+      dataUrlLength: screenshot.dataUrl?.length ?? 0,
+      mode: this.modeValue,
+    });
     const inserted = this.appendInlineTagAtEnd({
       type: 'screenshotBlock',
       attrs: { blockId: screenshot.id, screenshot },
@@ -634,12 +754,19 @@ export class AppController {
     if (inserted) {
       this.focusEditorSoon();
     }
+    logger.log('insertScreenshot 结果', { inserted });
     return inserted;
   }
 
   /** 对最近一次选中的元素截图并以缩略图加入输入框（按钮与快捷键共用） */
   async captureScreenshotForLastSelected(): Promise<boolean> {
     const element = this.lastPickedElement;
+    logger.log('captureScreenshotForLastSelected', {
+      hasElement: Boolean(element),
+      connected: Boolean(element?.isConnected),
+      target: describeElement(element),
+      mode: this.modeValue,
+    });
     if (!element || !element.isConnected) {
       if (element) {
         this.lastPickedElement = null;
@@ -657,10 +784,18 @@ export class AppController {
   private async captureElementToEditor(element: Element): Promise<boolean> {
     const editor = this.editor;
     if (!editor || editor.isDestroyed) {
+      logger.warn('captureElementToEditor 跳过：编辑器未就绪');
       this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
       return false;
     }
-    if (this.capturingScreenshot) return false;
+    if (this.capturingScreenshot) {
+      logger.log('captureElementToEditor 跳过：正在截图');
+      return false;
+    }
+    logger.log('captureElementToEditor 开始', {
+      target: describeElement(element),
+      mode: this.modeValue,
+    });
     this.capturingScreenshot = true;
     try {
       if (!element.isConnected) {
@@ -678,7 +813,10 @@ export class AppController {
         pageTitle: document.title,
         timestamp: Date.now(),
       };
-      if (!this.insertScreenshot(snapshot)) return false;
+      if (!this.insertScreenshot(snapshot)) {
+        logger.warn('captureElementToEditor 插入截图失败');
+        return false;
+      }
       if (this.modeValue === 'hidden') {
         this.setMode('editing');
       } else if (!this.editorVisibleValue) {
@@ -687,8 +825,17 @@ export class AppController {
       }
       this.focusEditorSoon();
       this.emitToast(`已保存 <${tagName}> 元素截图`, 'success');
+      logger.log('captureElementToEditor 成功', {
+        tagName,
+        width: result.width,
+        height: result.height,
+      });
       return true;
     } catch (error) {
+      logger.error('captureElementToEditor 失败', {
+        target: describeElement(element),
+        error: describeError(error),
+      });
       this.emitToast(error instanceof Error ? error.message : '元素截图失败', 'error');
       return false;
     } finally {
@@ -702,6 +849,11 @@ export class AppController {
    */
   insertPagePath(path?: string): boolean {
     const targetPath = (path ?? this.getPagePath()).trim();
+    logger.log('insertPagePath', {
+      mode: this.modeValue,
+      pathLength: targetPath.length,
+      pathPreview: targetPath.slice(0, 120),
+    });
     if (!targetPath) {
       this.emitToast('当前页面路径为空', 'error');
       return false;
@@ -713,6 +865,7 @@ export class AppController {
     if (inserted) {
       this.focusEditorSoon();
     }
+    logger.log('insertPagePath 结果', { inserted });
     return inserted;
   }
 
@@ -720,6 +873,7 @@ export class AppController {
   private appendInlineTagAtEnd(node: JSONContent): boolean {
     const editor = this.editor;
     if (!editor || editor.isDestroyed) {
+      logger.warn('appendInlineTagAtEnd 跳过：编辑器未就绪', { nodeType: node.type });
       this.emitToast('编辑器尚未就绪，请稍后重试', 'error');
       return false;
     }
@@ -727,6 +881,21 @@ export class AppController {
     // 始终追加到文档末尾：选择元素时编辑器通常处于失焦状态，
     // 旧光标位置可能停留在任意位置，追加末尾符合"选完继续描述"的使用方式。
     const appendAt = TextSelection.atEnd(editor.state.doc).from;
+    logger.log('appendInlineTagAtEnd 开始', {
+      nodeType: node.type,
+      appendAt,
+      docSizeBefore: editor.state.doc.content.size,
+      selectionBefore: {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        empty: editor.state.selection.empty,
+        type: editor.state.selection.constructor.name,
+      },
+      composing: editor.view.composing,
+      hasFocus: editor.view.hasFocus(),
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+    });
     editor
       .chain()
       // 标签后紧跟一个零宽空格文本节点：输入法组合需要文本节点作为锚点，
@@ -739,6 +908,19 @@ export class AppController {
       // 标签和零宽空格各占 1 个位置，把光标放到零宽空格右侧
       .setTextSelection(appendAt + 2)
       .run();
+    logger.log('appendInlineTagAtEnd 插入完成', {
+      nodeType: node.type,
+      expectedSelectionFrom: appendAt + 2,
+      docSizeAfter: editor.state.doc.content.size,
+      selectionAfter: {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        empty: editor.state.selection.empty,
+        type: editor.state.selection.constructor.name,
+      },
+      composing: editor.view.composing,
+      hasFocus: editor.view.hasFocus(),
+    });
     // 状态选区已经在末尾，但 DOM 光标只在编辑器已聚焦时才会被 ProseMirror 同步；
     // 这里立即同步一次，并开启一小段时间的光标守护，防止随后的聚焦/布局把原生
     // 光标重置到段落开头（第一个标签之前），导致用户直接键盘输入时文字跑到最前面。
@@ -748,12 +930,18 @@ export class AppController {
   }
 
   emitToast(message: string, tone: ToastTone): void {
+    logger.log('toast', { tone, message, listeners: this.toastListeners.size });
     for (const listener of this.toastListeners) {
       listener({ message, tone });
     }
   }
 
   destroy(): void {
+    logger.log('destroy', {
+      mode: this.modeValue,
+      selectedElements: this.selectedElements.size,
+      knownElements: this.knownElements.size,
+    });
     document.removeEventListener('keydown', this.keydownHandler, true);
     document.removeEventListener('selectionchange', this.handleSelectionChange, true);
     document.removeEventListener('pointerdown', this.handlePointerDown, true);
@@ -774,10 +962,22 @@ export class AppController {
 
   private refreshSelectedOverlay(): void {
     const shouldShow = this.modeValue !== 'hidden';
+    logger.log('refreshSelectedOverlay', {
+      mode: this.modeValue,
+      shouldShow,
+      selectedCount: this.selectedElements.size,
+    });
     this.selectedOverlay.update(this.selectedElements.values(), shouldShow);
   }
 
   private handleElementPicked(element: Element, _options: ElementPickOptions): void {
+    logger.log('handleElementPicked', {
+      target: describeElement(element),
+      connected: element.isConnected,
+      alreadySelected: this.isElementSelected(element),
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+    });
     if (this.isElementSelected(element)) {
       this.emitToast('该元素已选择，无法重复选择', 'info');
       return;
@@ -789,6 +989,18 @@ export class AppController {
       }
       const rect = element.getBoundingClientRect();
       const snapshot = extractElementSnapshot(element);
+      logger.log('handleElementPicked 提取快照', {
+        target: describeElement(element),
+        rect: {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+        snapshotId: snapshot.id,
+        textLength: snapshot.text.length,
+        htmlLength: snapshot.html.length,
+      });
       // 先预注册到 knownElements，确保 insertSnapshot 同步触发 onUpdate 时能立即命中
       this.knownElements.set(snapshot.id, element);
       const inserted = this.insertSnapshot(snapshot);
@@ -802,6 +1014,13 @@ export class AppController {
 
         const revealed = !this.editorVisibleValue;
         this.editorVisibleValue = true;
+        logger.log('handleElementPicked 插入成功', {
+          blockId: snapshot.id,
+          selectedElements: this.selectedElements.size,
+          revealed,
+          targetChanged,
+          editorVisible: this.editorVisibleValue,
+        });
         // 先通知锚点位置，再触发显示渲染，避免输入框首次出现在屏幕底部闪跳
         this.emitAnchor({
           left: rect.left,
@@ -817,6 +1036,10 @@ export class AppController {
         this.emitToast(`已插入 <${snapshot.tagName}> 元素`, 'success');
       }
     } catch (error) {
+      logger.error('handleElementPicked 失败', {
+        target: describeElement(element),
+        error: describeError(error),
+      });
       this.emitToast(error instanceof Error ? error.message : '元素信息提取失败', 'error');
     } finally {
       // 选中元素后保持选择模式不主动退出，同时保持编辑器焦点方便随时输入文字
@@ -834,6 +1057,12 @@ export class AppController {
     const inserted: Element[] = [];
     const seen = new Set<Element>();
     let failed = 0;
+    logger.log('handleAreaSelected 开始', {
+      inputCount: elements.length,
+      selectionRect,
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+    });
 
     for (const element of elements) {
       if (seen.has(element)) continue;
@@ -855,6 +1084,12 @@ export class AppController {
       }
     }
 
+    logger.log('handleAreaSelected 插入循环结束', {
+      inputCount: elements.length,
+      insertedCount: inserted.length,
+      failed,
+      selectedElements: this.selectedElements.size,
+    });
     if (inserted.length === 0) {
       if (failed > 0) {
         this.emitToast('选中的元素信息提取失败', 'error');
@@ -873,8 +1108,15 @@ export class AppController {
 
     const revealed = !this.editorVisibleValue;
     this.editorVisibleValue = true;
+    const areaAnchor = computeAreaAnchor(inserted, selectionRect);
+    logger.log('handleAreaSelected 锚点与显示', {
+      anchor: areaAnchor,
+      revealed,
+      targetChanged,
+      lastTarget: describeElement(lastInserted),
+    });
     // 先通知锚点位置，再触发显示渲染，避免输入框首次出现在屏幕底部闪跳
-    this.emitAnchor(computeAreaAnchor(inserted, selectionRect));
+    this.emitAnchor(areaAnchor);
     if (revealed || targetChanged) {
       this.emit();
     }
@@ -890,6 +1132,7 @@ export class AppController {
   }
 
   private emitAnchor(anchor: PickAnchor): void {
+    logger.log('emitAnchor', { anchor, listeners: this.anchorListeners.size });
     for (const listener of this.anchorListeners) {
       listener(anchor);
     }
@@ -898,12 +1141,26 @@ export class AppController {
   /** 让输入框获得焦点（延后到当前点击事件与显示渲染完成） */
   private focusEditorSoon(): void {
     const focusNow = () => {
-      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) {
+        logger.log('focusEditorSoon.focusNow 跳过：输入框不可见', {
+          mode: this.modeValue,
+          editorVisible: this.editorVisibleValue,
+        });
+        return;
+      }
       const editor = this.editor;
-      if (!editor || editor.isDestroyed) return;
-      if (editor.view.composing) return;
+      if (!editor || editor.isDestroyed) {
+        logger.log('focusEditorSoon.focusNow 跳过：编辑器未就绪');
+        return;
+      }
+      if (editor.view.composing) {
+        logger.log('focusEditorSoon.focusNow 跳过：正在输入法组合');
+        return;
+      }
+      const hadFocus = editor.view.hasFocus();
+      const selection = editor.state.selection;
       // 已经聚焦时不要重复触发 Tiptap 的 focus 命令，避免打断用户已开始的键盘或输入法组合
-      if (!editor.view.hasFocus()) {
+      if (!hadFocus) {
         // 不滚动页面：输入框是 fixed 定位，滚动会让页面跳动并脱离所选元素
         editor.commands.focus(null, { scrollIntoView: false });
         // Tiptap 的 focus 命令把真正的 view.focus() 推到 requestAnimationFrame；
@@ -911,16 +1168,39 @@ export class AppController {
         // 不依赖 rAF 的执行时机（后台页面/重负载页面上 rAF 可能被节流）。
         editor.view.focus();
       }
+      logger.log('focusEditorSoon.focusNow', {
+        hadFocus,
+        mode: this.modeValue,
+        editorVisible: this.editorVisibleValue,
+        selection: { from: selection.from, to: selection.to, empty: selection.empty },
+        composing: editor.view.composing,
+        docSize: editor.state.doc.content.size,
+      });
       this.syncDomCaret(editor);
       this.startCaretGuard(editor);
       this.ensureEditorFocus(editor);
     };
 
+    logger.log('focusEditorSoon 安排', {
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+      composing: this.editor?.view.composing ?? null,
+    });
     setTimeout(() => {
       const editor = this.editor;
-      if (!editor || editor.isDestroyed) return;
+      if (!editor || editor.isDestroyed) {
+        logger.log('focusEditorSoon 定时器跳过：编辑器未就绪');
+        return;
+      }
       // 输入法正在上屏时不抢焦点，等 composition 结束后再聚焦，避免打断组合输入
       if (editor.view.composing) {
+        logger.log('focusEditorSoon 等待 compositionend 再聚焦', {
+          selection: {
+            from: editor.state.selection.from,
+            to: editor.state.selection.to,
+            empty: editor.state.selection.empty,
+          },
+        });
         editor.view.dom.addEventListener('compositionend', focusNow, { once: true });
         return;
       }
@@ -935,14 +1215,34 @@ export class AppController {
    */
   private ensureEditorFocus(editor: Editor): void {
     setTimeout(() => {
-      if (this.modeValue === 'hidden' || !this.editorVisibleValue) return;
+      if (this.modeValue === 'hidden' || !this.editorVisibleValue) {
+        logger.log('ensureEditorFocus 跳过：输入框不可见');
+        return;
+      }
       const current = this.editor;
-      if (!current || current.isDestroyed || current !== editor) return;
+      if (!current || current.isDestroyed || current !== editor) {
+        logger.log('ensureEditorFocus 跳过：编辑器实例变化或已销毁');
+        return;
+      }
       // 输入法组合期间绝不调用 view.focus()，防止重置 DOM 选区导致上屏文本覆盖元素标签
-      if (current.view.composing) return;
-      if (!current.view.hasFocus()) {
+      if (current.view.composing) {
+        logger.log('ensureEditorFocus 跳过：正在输入法组合');
+        return;
+      }
+      const hadFocus = current.view.hasFocus();
+      if (!hadFocus) {
         current.view.focus();
       }
+      logger.log('ensureEditorFocus 检查完成', {
+        hadFocus,
+        didFocus: !hadFocus,
+        selection: {
+          from: current.state.selection.from,
+          to: current.state.selection.to,
+          empty: current.state.selection.empty,
+        },
+        composing: current.view.composing,
+      });
       // 兜底再同步一次原生光标（已被聚焦时是幂等操作）
       this.syncDomCaret(current);
     }, 60);
@@ -950,12 +1250,41 @@ export class AppController {
 
   /** 把状态选区同步到原生 DOM 光标（只在编辑器已聚焦、未在输入法组合时执行） */
   private syncDomCaret(editor: Editor): void {
-    if (editor.isDestroyed) return;
+    if (editor.isDestroyed) {
+      logger.log('syncDomCaret 跳过：编辑器已销毁');
+      return;
+    }
     const view = editor.view;
     // 输入法组合期间绝不改动选区，否则上屏文本会被拆到别的位置
-    if (view.composing) return;
+    if (view.composing) {
+      logger.log('syncDomCaret 跳过：正在输入法组合', {
+        selection: {
+          from: editor.state.selection.from,
+          to: editor.state.selection.to,
+          empty: editor.state.selection.empty,
+        },
+      });
+      return;
+    }
     // 未聚焦时 ProseMirror 不会写原生选区，交给 focusEditorSoon / ensureEditorFocus 处理
-    if (!view.hasFocus()) return;
+    if (!view.hasFocus()) {
+      logger.log('syncDomCaret 跳过：编辑器未聚焦', {
+        selection: {
+          from: editor.state.selection.from,
+          to: editor.state.selection.to,
+          empty: editor.state.selection.empty,
+        },
+      });
+      return;
+    }
+    logger.log('syncDomCaret 调用 view.focus 写回原生光标', {
+      selection: {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        empty: editor.state.selection.empty,
+        type: editor.state.selection.constructor.name,
+      },
+    });
     // view.focus() 已聚焦时是幂等操作（preventScroll 聚焦 + domSel.sync()），
     // 不抢页面焦点、不触发滚动，只把状态选区写回原生光标
     view.focus();
@@ -976,9 +1305,29 @@ export class AppController {
   private startCaretGuard(editor: Editor): void {
     this.caretGuardEditor = editor;
     this.caretGuardUntil = Date.now() + CARET_GUARD_WINDOW_MS;
+    logger.log('startCaretGuard 开启光标守护', {
+      until: this.caretGuardUntil,
+      windowMs: CARET_GUARD_WINDOW_MS,
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+      startsWithTag: startsWithTagNode(editor),
+      composing: editor.view.composing,
+      hasFocus: editor.view.hasFocus(),
+      selection: {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        empty: editor.state.selection.empty,
+      },
+    });
   }
 
   private stopCaretGuard(): void {
+    if (this.caretGuardEditor || this.caretGuardUntil !== 0) {
+      logger.log('stopCaretGuard 关闭光标守护', {
+        hadEditor: Boolean(this.caretGuardEditor),
+        until: this.caretGuardUntil,
+      });
+    }
     this.caretGuardEditor = null;
     this.caretGuardUntil = 0;
   }
@@ -988,11 +1337,29 @@ export class AppController {
     if (!this.isCaretGuardActive()) return;
     const editor = this.caretGuardEditor;
     if (!editor || editor.isDestroyed) return;
-    if (!this.isCaretResetToDocStart(editor)) return;
+    const resetToStart = this.isCaretResetToDocStart(editor);
+    logger.log('selectionchange 守护检查', {
+      resetToStart,
+      composing: editor.view.composing,
+      hasFocus: editor.view.hasFocus(),
+      startsWithTag: startsWithTagNode(editor),
+      selection: {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        empty: editor.state.selection.empty,
+        type: editor.state.selection.constructor.name,
+      },
+    });
+    if (!resetToStart) return;
 
     // 状态选区可能已经被 ProseMirror 反向同步到段落开头，这里统一恢复到文档末尾
     const endPosition = TextSelection.atEnd(editor.state.doc).from;
     const selection = editor.state.selection;
+    logger.log('selectionchange 检测到光标被重置到文档开头，恢复末尾', {
+      currentFrom: selection.from,
+      currentTo: selection.to,
+      endPosition,
+    });
     if (!selection.empty || selection.from !== endPosition) {
       editor.commands.setTextSelection(endPosition);
     }
@@ -1006,6 +1373,9 @@ export class AppController {
     if (!pluginHost) return;
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     if (path.includes(pluginHost)) {
+      logger.log('pointerdown 命中插件宿主，停止光标守护', {
+        target: describeElement(event.target as Element | null),
+      });
       this.stopCaretGuard();
     }
   };
@@ -1013,6 +1383,9 @@ export class AppController {
   private isCaretGuardActive(): boolean {
     if (this.caretGuardUntil === 0) return false;
     if (Date.now() > this.caretGuardUntil) {
+      logger.log('isCaretGuardActive 超时，自动停止守护', {
+        caretGuardUntil: this.caretGuardUntil,
+      });
       this.stopCaretGuard();
       return false;
     }
@@ -1026,27 +1399,71 @@ export class AppController {
    */
   private isCaretResetToDocStart(editor: Editor): boolean {
     const view = editor.view;
-    if (view.composing || !view.hasFocus()) return false;
+    if (view.composing || !view.hasFocus()) {
+      logger.log('isCaretResetToDocStart=false：正在输入法组合或未聚焦', {
+        composing: view.composing,
+        hasFocus: view.hasFocus(),
+      });
+      return false;
+    }
     // 只有「段落开头就是第一个行内标签」时，光标落到文档开头才算异常；
     // 文档开头是普通文字时，位置 1 是正常的光标位置，不能干预用户操作
-    if (!startsWithTagNode(editor)) return false;
+    if (!startsWithTagNode(editor)) {
+      logger.log('isCaretResetToDocStart=false：文档开头不是行内标签');
+      return false;
+    }
 
     let selection: Selection | null = null;
     try {
       // view.root 就是编辑器所在的 Document / ShadowRoot，Shadow DOM 下必须用后者
       const root = view.root as Document & { getSelection?: () => Selection | null };
       selection = root.getSelection ? root.getSelection() : null;
-    } catch {
+    } catch (error) {
+      logger.warn('isCaretResetToDocStart=false：读取原生选区失败', {
+        error: describeError(error),
+      });
       return false;
     }
-    if (!selection || !selection.anchorNode || !selection.focusNode) return false;
+    if (!selection || !selection.anchorNode || !selection.focusNode) {
+      logger.log('isCaretResetToDocStart=false：原生选区缺失', {
+        hasSelection: Boolean(selection),
+        anchorNode: selection?.anchorNode?.nodeName ?? null,
+        focusNode: selection?.focusNode?.nodeName ?? null,
+      });
+      return false;
+    }
     // 只认折叠选区
-    if (selection.anchorNode !== selection.focusNode) return false;
-    if (selection.anchorOffset !== selection.focusOffset) return false;
+    const sameNode = selection.anchorNode === selection.focusNode;
+    const sameOffset = selection.anchorOffset === selection.focusOffset;
+    if (!sameNode || !sameOffset) {
+      logger.log('isCaretResetToDocStart=false：原生选区非折叠', {
+        sameNode,
+        sameOffset,
+        anchorNode: selection.anchorNode.nodeName,
+        anchorOffset: selection.anchorOffset,
+        focusNode: selection.focusNode.nodeName,
+        focusOffset: selection.focusOffset,
+      });
+      return false;
+    }
 
     try {
-      return view.posAtDOM(selection.anchorNode, selection.anchorOffset) <= 1;
-    } catch {
+      const pos = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+      const reset = pos <= 1;
+      logger.log('isCaretResetToDocStart 结果', {
+        anchorNode: selection.anchorNode.nodeName,
+        anchorOffset: selection.anchorOffset,
+        focusNode: selection.focusNode.nodeName,
+        focusOffset: selection.focusOffset,
+        collapsed: true,
+        pos,
+        reset,
+      });
+      return reset;
+    } catch (error) {
+      logger.warn('isCaretResetToDocStart=false：posAtDOM 抛错', {
+        error: describeError(error),
+      });
       return false;
     }
   }
@@ -1055,6 +1472,7 @@ export class AppController {
     // Esc：选择态退出选择模式，普通编辑态直接关闭输入框；隐藏态不拦截原网页
     if (event.key === 'Escape' && !event.repeat && !event.isComposing) {
       if (this.modeValue === 'selecting') {
+        logger.log('Esc 退出元素选择模式', { mode: this.modeValue });
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -1062,6 +1480,7 @@ export class AppController {
         return;
       }
       if (this.modeValue === 'area-selecting') {
+        logger.log('Esc 退出范围选择模式', { mode: this.modeValue });
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -1069,6 +1488,7 @@ export class AppController {
         return;
       }
       if (this.modeValue === 'editing') {
+        logger.log('Esc 关闭输入框', { mode: this.modeValue });
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
@@ -1079,6 +1499,15 @@ export class AppController {
 
     // 精确匹配修饰键；matchesShortcut 内部已忽略长按重复与输入法组合
     if (matchesShortcut(event, this.shortcut)) {
+      logger.log('快捷键命中：元素选择', {
+        code: event.code,
+        mode: this.modeValue,
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        shift: event.shiftKey,
+        meta: event.metaKey,
+        composing: event.isComposing,
+      });
       // 快捷键允许在编辑器聚焦时触发：进入选择模式后编辑器会自动获得焦点，
       // 若继续过滤插件宿主，用户再按一次就无法切回编辑模式。
       // 输入法组合期已由 matchesShortcut 忽略，录制页也会拒绝常用编辑组合。
@@ -1094,6 +1523,10 @@ export class AppController {
     }
 
     if (matchesShortcut(event, this.areaShortcut)) {
+      logger.log('快捷键命中：范围选择', {
+        code: event.code,
+        mode: this.modeValue,
+      });
       this.consumeShortcutEvent(event);
       // hidden -> 直接进入范围选择模式；再次按下退出（回到 editing 或 hidden），
       // 在 editing / selecting 下切换到范围选择模式，与点击范围选择按钮行为一致。
@@ -1102,6 +1535,10 @@ export class AppController {
     }
 
     if (matchesShortcut(event, this.screenshotShortcut)) {
+      logger.log('快捷键命中：保存截图', {
+        code: event.code,
+        mode: this.modeValue,
+      });
       this.consumeShortcutEvent(event);
       void this.captureScreenshotForLastSelected();
       return;
@@ -1110,6 +1547,10 @@ export class AppController {
     if (matchesShortcut(event, this.clearShortcut)) {
       // 输入框隐藏（hidden 或选择模式尚未展开输入框）时同样拦截并清空，
       // 避免按键落到页面自身操作
+      logger.log('快捷键命中：清空编辑器', {
+        code: event.code,
+        mode: this.modeValue,
+      });
       this.consumeShortcutEvent(event);
       this.clear();
     }

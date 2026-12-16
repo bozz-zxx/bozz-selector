@@ -1,4 +1,7 @@
+import { createLogger, describeElement, describeError } from '../../../core/logger';
 import { HighlightLayer } from './highlight-layer';
+
+const logger = createLogger('picker-element');
 
 export interface ElementPickOptions {
   /** 选中元素后是否保持选择模式（现默认持续保持，直到用户主动退出或按 Esc） */
@@ -41,6 +44,9 @@ export class ElementPicker {
   start(): void {
     if (this.active) return;
     this.active = true;
+    logger.log('start 进入元素选择模式', {
+      pluginRoot: describeElement(this.options.getPluginRoot()),
+    });
 
     document.addEventListener('mousemove', this.handleMouseMove, true);
     document.addEventListener('mousedown', this.blockEvent, true);
@@ -57,6 +63,7 @@ export class ElementPicker {
   stop(): void {
     if (!this.active) return;
     this.active = false;
+    logger.log('stop 退出元素选择模式', { target: describeElement(this.target) });
 
     document.removeEventListener('mousemove', this.handleMouseMove, true);
     document.removeEventListener('mousedown', this.blockEvent, true);
@@ -74,6 +81,7 @@ export class ElementPicker {
   }
 
   destroy(): void {
+    logger.log('destroy 销毁元素选择器');
     this.stop();
     this.overlay.destroy();
   }
@@ -99,11 +107,30 @@ export class ElementPicker {
     if (!this.active) return;
     const target = this.resolveTarget(event);
     if (!target) {
+      if (this.target !== null) {
+        logger.log('mousemove 目标为空（插件宿主/根元素/高亮层）', {
+          rawTarget: describeElement(event.target as Element | null),
+        });
+      }
       this.setCursorStyle('crosshair');
       this.setTarget(null);
       return;
     }
-    if (this.options.isElementSelected?.(target)) {
+    const alreadySelected = Boolean(this.options.isElementSelected?.(target));
+    if (target !== this.target || alreadySelected) {
+      logger.log('mousemove 命中目标', {
+        target: describeElement(target),
+        alreadySelected,
+        previousTarget: describeElement(this.target),
+        modifiers: {
+          ctrl: event.ctrlKey,
+          alt: event.altKey,
+          shift: event.shiftKey,
+          meta: event.metaKey,
+        },
+      });
+    }
+    if (alreadySelected) {
       this.setCursorStyle('not-allowed');
       this.setTarget(null);
       return;
@@ -139,6 +166,16 @@ export class ElementPicker {
     if (this.pathContainsPlugin(event)) return;
 
     const target = this.resolveTarget(event);
+    logger.log('click 确认选择', {
+      target: describeElement(target),
+      modifiers: {
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        shift: event.shiftKey,
+        meta: event.metaKey,
+      },
+      button: event.button,
+    });
     if (!target) return;
 
     event.preventDefault();
@@ -147,6 +184,7 @@ export class ElementPicker {
 
     // 已选择过的元素禁止重复选择，保持当前选择模式以便继续选其他元素
     if (this.options.isElementSelected?.(target)) {
+      logger.log('click 目标已选过，忽略', { target: describeElement(target) });
       this.options.onAlreadySelected?.(target);
       return;
     }
@@ -158,6 +196,7 @@ export class ElementPicker {
   private handleKeyDown = (event: KeyboardEvent): void => {
     if (!this.active) return;
     if (event.key !== 'Escape') return;
+    logger.log('Esc 取消元素选择');
     event.preventDefault();
     event.stopPropagation();
     this.stop();
@@ -172,7 +211,8 @@ export class ElementPicker {
         priority: root.style.getPropertyPriority('cursor'),
       };
       root.style.setProperty('cursor', 'crosshair', 'important');
-    } catch {
+    } catch (error) {
+      logger.warn('applyCursor 保存/设置光标失败', { error: describeError(error) });
       this.previousCursor = null;
     }
   }
@@ -197,8 +237,8 @@ export class ElementPicker {
           this.previousCursor.priority,
         );
       }
-    } catch {
-      // ignore
+    } catch (error) {
+      logger.warn('restoreCursor 恢复光标失败', { error: describeError(error) });
     }
     this.previousCursor = null;
   }

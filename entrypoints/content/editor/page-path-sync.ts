@@ -1,3 +1,7 @@
+import { createLogger } from '../../../core/logger';
+
+const logger = createLogger('page-path');
+
 export interface PagePathSyncOptions {
   /** 读取当前页面路径（与复制内容开头的页面路径保持同一口径） */
   getPath: () => string;
@@ -23,10 +27,15 @@ export function subscribePagePathChanges(options: PagePathSyncOptions): () => vo
   const win = options.win ?? window;
   const doc = options.doc ?? win.document;
   let lastPath = options.getPath();
+  logger.log('subscribePagePathChanges 初始化', {
+    initialPath: lastPath,
+    hasNavigationApi: Boolean((win as Window & { navigation?: EventTarget }).navigation),
+  });
 
   const sync = () => {
     const nextPath = options.getPath();
     if (nextPath === lastPath) return;
+    logger.log('页面路径变化', { from: lastPath, to: nextPath });
     lastPath = nextPath;
     options.onChange(nextPath);
   };
@@ -44,9 +53,11 @@ export function subscribePagePathChanges(options: PagePathSyncOptions): () => vo
   let timer: number | null = null;
   if (!navigation && pollIntervalMs > 0) {
     timer = win.setInterval(sync, pollIntervalMs);
+    logger.log('无 Navigation API，启用路径轮询兜底', { pollIntervalMs });
   }
 
   return () => {
+    logger.log('取消页面路径变化订阅', { lastPath });
     win.removeEventListener('popstate', sync);
     win.removeEventListener('hashchange', sync);
     win.removeEventListener('pageshow', sync);

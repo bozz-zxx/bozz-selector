@@ -10,10 +10,17 @@
   height: 0 !important;
 }
 
-/* 编辑区单行时垂直居中，多行时正常滚动 */
+/* 编辑区单行时垂直居中，多行时正常滚动；超过最大高度后由该容器内部滚动 */
 .vpb-editor-scroll {
   display: flex;
   flex-direction: column;
+  /* 始终占用剩余可用高度，窗口达到最大高度时在这里收缩并内部滚动 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 始终预留滚动条宽度，避免内容过长出现滚动条时宽度突变导致重新换行、高度来回抖动 */
+  scrollbar-gutter: stable;
 }
 
 .vpb-editor-scroll > div {

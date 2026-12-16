@@ -1,5 +1,8 @@
 import { HTML_MAX_LENGTH } from './constants';
+import { createLogger, describeElement, describeError } from './logger';
 import { isCssResourceElement } from './html-sanitizer';
+
+const logger = createLogger('html-compactor');
 
 /** HTML 标准 void 标签：没有闭合标签，输出时保持合法自闭合形式 */
 export const HTML_VOID_ELEMENTS = new Set([
@@ -235,8 +238,19 @@ export function extractCompactHtml(element: Element, options: CompactHtmlOptions
   const maxLength = Math.max(options.maxLength ?? HTML_MAX_LENGTH, 16);
   try {
     const result = serializeElement(element, 0, maxDepth, maxLength);
+    logger.log('extractCompactHtml 完成', {
+      target: describeElement(element),
+      maxDepth,
+      maxLength,
+      outputLength: result?.html.length ?? 0,
+      truncated: result?.truncated ?? false,
+    });
     return result?.html ?? '';
-  } catch {
+  } catch (error) {
+    logger.warn('extractCompactHtml 失败', {
+      target: describeElement(element),
+      error: describeError(error),
+    });
     return '';
   }
 }
@@ -310,13 +324,31 @@ export function compactifyHtml(html: string, options: CompactHtmlOptions = {}): 
     if (/<\s*(?:html|body)\b/i.test(html) && typeof DOMParser !== 'undefined') {
       const parsed = new DOMParser().parseFromString(html, 'text/html');
       if (parsed?.body) {
-        return extractCompactHtml(parsed.body, { maxDepth, maxLength });
+        const result = extractCompactHtml(parsed.body, { maxDepth, maxLength });
+        logger.log('compactifyHtml 完成（含 html/body）', {
+          inputLength: html.length,
+          maxDepth,
+          maxLength,
+          outputLength: result.length,
+        });
+        return result;
       }
     }
     const template = document.createElement('template');
     template.innerHTML = html;
-    return serializeFragment(template.content, maxDepth, maxLength);
-  } catch {
+    const result = serializeFragment(template.content, maxDepth, maxLength);
+    logger.log('compactifyHtml 完成', {
+      inputLength: html.length,
+      maxDepth,
+      maxLength,
+      outputLength: result.length,
+    });
+    return result;
+  } catch (error) {
+    logger.warn('compactifyHtml 失败', {
+      inputLength: html.length,
+      error: describeError(error),
+    });
     return '';
   }
 }

@@ -1,6 +1,9 @@
 import { HIGHLIGHT_Z_INDEX } from '../../../core/constants';
+import { createLogger } from '../../../core/logger';
 import { clamp } from '../../../core/utils';
 import { rectHeight, rectWidth, type SelectionRect } from './area-selection';
+
+const logger = createLogger('area-select-overlay');
 
 /**
  * 范围选择模式（拖拽框选）的视觉层：
@@ -31,6 +34,7 @@ export class AreaSelectOverlay {
 
     const viewportRect = this.toViewportRect(rect);
     if (!viewportRect) {
+      logger.log('showSelection 选区不在视口内', { rect, count });
       this.box.style.display = 'none';
       this.label.style.display = 'none';
       return;
@@ -41,6 +45,7 @@ export class AreaSelectOverlay {
     const top = Math.round(viewportRect.top);
     const width = Math.max(Math.round(rectWidth(viewportRect)), 1);
     const height = Math.max(Math.round(rectHeight(viewportRect)), 1);
+    logger.log('showSelection', { rect, viewportRect, count, left, top, width, height });
 
     this.box.style.display = 'block';
     this.box.style.left = `${left}px`;
@@ -69,7 +74,16 @@ export class AreaSelectOverlay {
     const right = clamp(rect.right - scrollX, 0, viewportWidth);
     const top = clamp(rect.top - scrollY, 0, viewportHeight);
     const bottom = clamp(rect.bottom - scrollY, 0, viewportHeight);
-    if (right <= left || bottom <= top) return null;
+    if (right <= left || bottom <= top) {
+      logger.log('toViewportRect 与视口无交集', {
+        rect,
+        scrollX,
+        scrollY,
+        viewportWidth,
+        viewportHeight,
+      });
+      return null;
+    }
     return { left, top, right, bottom };
   }
 
@@ -77,6 +91,7 @@ export class AreaSelectOverlay {
   showPreview(elements: Element[]): void {
     this.ensureCreated();
     this.previewElements = elements;
+    logger.log('showPreview', { count: elements.length });
     const view = this.doc.defaultView;
     const viewportWidth = view?.innerWidth ?? 1024;
     const viewportHeight = view?.innerHeight ?? 768;
@@ -115,6 +130,9 @@ export class AreaSelectOverlay {
   }
 
   hide(): void {
+    if (this.visible || this.previewElements.length > 0) {
+      logger.log('hide 隐藏范围选择层', { previewCount: this.previewElements.length });
+    }
     this.visible = false;
     this.previewElements = [];
     if (this.box) this.box.style.display = 'none';
@@ -125,6 +143,7 @@ export class AreaSelectOverlay {
   }
 
   destroy(): void {
+    logger.log('destroy 销毁范围选择层', { previewBoxes: this.previewBoxes.length });
     this.visible = false;
     this.previewElements = [];
     this.box?.remove();
@@ -148,7 +167,10 @@ export class AreaSelectOverlay {
   private ensureCreated(): void {
     if (this.box?.isConnected && this.label?.isConnected) return;
     const container = this.ensureContainer();
-    if (!container) return;
+    if (!container) {
+      logger.warn('ensureCreated 无可用容器');
+      return;
+    }
 
     this.box = this.doc.createElement('div');
     this.box.setAttribute('data-vpb-area-box', 'box');

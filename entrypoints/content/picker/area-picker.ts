@@ -1,6 +1,7 @@
 import { AREA_SELECT_DRAG_THRESHOLD } from '../../../core/constants';
 import { normalizeAreaSelectScope } from '../../../core/area-select-scope';
 import type { AreaSelectScope } from '../../../core/types';
+import { createLogger, describeElement, describeError } from '../../../core/logger';
 import { clamp } from '../../../core/utils';
 import {
   collectAreaCandidates,
@@ -38,6 +39,8 @@ const PLUGIN_OVERLAY_SELECTOR = [
  * 按住左键在页面上拖拽出矩形选区，实时预览命中元素，松开后回调最终元素列表；
  * 期间拦截页面原生选择、拖拽与点击，防止误触链接/按钮。
  */
+const logger = createLogger('picker-area');
+
 export class AreaPicker {
   private active = false;
   private dragging = false;
@@ -74,6 +77,10 @@ export class AreaPicker {
   start(): void {
     if (this.active) return;
     this.active = true;
+    logger.log('start 进入范围选择模式', {
+      pluginRoot: describeElement(this.options.getPluginRoot()),
+      scope: this.options.getScope?.(),
+    });
 
     document.addEventListener('mousedown', this.handleMouseDown, true);
     document.addEventListener('mousemove', this.handleMouseMove, true);
@@ -91,6 +98,7 @@ export class AreaPicker {
   stop(): void {
     if (!this.active) return;
     this.active = false;
+    logger.log('stop 退出范围选择模式', { dragging: this.dragging, moved: this.moved });
 
     document.removeEventListener('mousedown', this.handleMouseDown, true);
     document.removeEventListener('mousemove', this.handleMouseMove, true);
@@ -109,6 +117,7 @@ export class AreaPicker {
   }
 
   destroy(): void {
+    logger.log('destroy 销毁范围选择器');
     this.stop();
     this.clearSuppressClick();
     this.overlay.destroy();
@@ -141,6 +150,15 @@ export class AreaPicker {
     event.stopPropagation();
 
     const target = this.resolveEventElement(event);
+    logger.log('mousedown 开始拖拽', {
+      target: describeElement(target),
+      isPluginOverlay: this.isPluginOverlay(target),
+      button: event.button,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+    });
     if (this.isPluginOverlay(target)) return;
 
     this.cancelDrag();
@@ -159,6 +177,11 @@ export class AreaPicker {
       pluginRoot: this.options.getPluginRoot(),
       scrollOffset: { x: window.scrollX, y: window.scrollY },
     });
+    logger.log('mousedown 候选元素收集完成', {
+      candidateCount: this.candidates.length,
+      startPageX: this.startPageX,
+      startPageY: this.startPageY,
+    });
   };
 
   private handleMouseMove = (event: MouseEvent): void => {
@@ -176,6 +199,7 @@ export class AreaPicker {
       );
       if (distance < AREA_SELECT_DRAG_THRESHOLD) return;
       this.moved = true;
+      logger.log('mousemove 超过拖拽阈值，进入框选', { distance, threshold: AREA_SELECT_DRAG_THRESHOLD });
     }
 
     this.recomputeRectFromPointer();
@@ -190,6 +214,14 @@ export class AreaPicker {
 
     const rect = this.currentRect;
     const wasValidDrag = this.moved && rect !== null;
+    logger.log('mouseup 结束拖拽', {
+      wasValidDrag,
+      moved: this.moved,
+      rect,
+      candidates: this.candidates.length,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
     this.stopAutoScroll();
     this.dragging = false;
     this.moved = false;
@@ -211,8 +243,17 @@ export class AreaPicker {
     const elements = selectAreaElementsFromCandidates(candidates, rect, scope).filter(
       (element) => !this.options.isElementSelected?.(element),
     );
+    const viewportRect = this.toViewportRect(rect);
+    logger.log('mouseup 框选确认', {
+      candidates: candidates.length,
+      scope,
+      elementCount: elements.length,
+      elementLabels: elements.slice(0, 12).map((element) => describeElement(element)),
+      rect,
+      viewportRect,
+    });
     // 回调给输入框锚定的矩形换算回当前视口坐标与有效可见范围
-    this.options.onSelect(elements, this.toViewportRect(rect));
+    this.options.onSelect(elements, viewportRect);
   };
 
   private handleClick = (event: MouseEvent): void => {
@@ -238,6 +279,7 @@ export class AreaPicker {
   private handleKeyDown = (event: KeyboardEvent): void => {
     if (!this.active) return;
     if (event.key !== 'Escape') return;
+    logger.log('Esc 取消范围选择', { dragging: this.dragging, moved: this.moved });
     event.preventDefault();
     event.stopPropagation();
     this.cancelDrag();
@@ -247,12 +289,17 @@ export class AreaPicker {
 
   private handleWindowBlur = (): void => {
     if (!this.dragging) return;
+    logger.log('window blur 取消拖拽');
     this.cancelDrag();
   };
 
   private handleResize = (): void => {
     if (!this.dragging) return;
     // 视口尺寸变化会让缓存视口矩形/锚定失效，仅在这种情况下取消拖拽
+    logger.log('window resize 取消拖拽', {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+    });
     this.cancelDrag();
   };
 
@@ -262,6 +309,12 @@ export class AreaPicker {
    */
   private handleScroll = (): void => {
     if (!this.active || !this.dragging || !this.moved) return;
+    logger.log('页面滚动，重算选区与预览', {
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+      lastClientX: this.lastClientX,
+      lastClientY: this.lastClientY,
+    });
     this.recomputeRectFromPointer();
     this.updateDragPreview(true);
   };
@@ -339,6 +392,7 @@ export class AreaPicker {
       return;
     }
     if (this.autoScrollFrame !== null) return;
+    logger.log('scheduleAutoScroll', { dx, dy, clamped });
     if (typeof window.requestAnimationFrame !== 'function') return;
     this.autoScrollFrame = window.requestAnimationFrame(this.handleAutoScrollFrame);
   }
@@ -353,6 +407,14 @@ export class AreaPicker {
     const beforeX = window.scrollX;
     const beforeY = window.scrollY;
     window.scrollBy(clamped.dx, clamped.dy);
+    logger.log('autoscroll 一帧', {
+      dx: clamped.dx,
+      dy: clamped.dy,
+      beforeX,
+      beforeY,
+      afterX: window.scrollX,
+      afterY: window.scrollY,
+    });
 
     // 每次自动滚动后立即刷新选区与预览层，保证跨滚屏选区实时延伸
     this.recomputeRectFromPointer();
@@ -378,8 +440,16 @@ export class AreaPicker {
     const elements = selectAreaElementsFromCandidates(this.candidates, rect, scope).filter(
       (element) => !this.options.isElementSelected?.(element),
     );
-
-    if (forcePreview || !this.samePreview(elements)) {
+    const previewChanged = forcePreview || !this.samePreview(elements);
+    if (previewChanged) {
+      logger.log('updateDragPreview 预览更新', {
+        candidates: this.candidates.length,
+        hitCount: elements.length,
+        scope,
+        rect,
+        forcePreview,
+        labels: elements.slice(0, 8).map((element) => describeElement(element)),
+      });
       this.previewElements = elements;
       this.overlay.showPreview(elements);
     }
@@ -395,6 +465,13 @@ export class AreaPicker {
   }
 
   private cancelDrag(): void {
+    if (this.dragging || this.moved) {
+      logger.log('cancelDrag 取消当前拖拽', {
+        dragging: this.dragging,
+        moved: this.moved,
+        candidates: this.candidates.length,
+      });
+    }
     this.stopAutoScroll();
     this.dragging = false;
     this.moved = false;
@@ -434,7 +511,8 @@ export class AreaPicker {
         priority: root.style.getPropertyPriority('cursor'),
       };
       root.style.setProperty('cursor', 'crosshair', 'important');
-    } catch {
+    } catch (error) {
+      logger.warn('applyCursor 保存/设置光标失败', { error: describeError(error) });
       this.previousCursor = null;
     }
   }
@@ -451,8 +529,8 @@ export class AreaPicker {
           this.previousCursor.priority,
         );
       }
-    } catch {
-      // ignore
+    } catch (error) {
+      logger.warn('restoreCursor 恢复光标失败', { error: describeError(error) });
     }
     this.previousCursor = null;
   }

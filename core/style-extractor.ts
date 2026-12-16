@@ -1,3 +1,7 @@
+import { createLogger, describeError } from './logger';
+
+const logger = createLogger('style-extractor');
+
 /**
  * 关键 CSS 样式提取：
  * 只从计算样式中挑选对排查/修改样式有价值的布局、盒模型、排版、配色、边框与视觉属性，
@@ -234,8 +238,11 @@ function getComputedStyleSafe(element: Element): CSSStyleDeclaration | null {
     const view = element.ownerDocument?.defaultView;
     if (view?.getComputedStyle) return view.getComputedStyle(element);
     if (typeof getComputedStyle === 'function') return getComputedStyle(element);
-  } catch {
-    // ignore
+  } catch (error) {
+    logger.warn('getComputedStyle 失败', {
+      target: element?.tagName?.toLowerCase() ?? '(unknown)',
+      error: describeError(error),
+    });
   }
   return null;
 }
@@ -243,7 +250,12 @@ function getComputedStyleSafe(element: Element): CSSStyleDeclaration | null {
 /** 提取所选元素的关键有效样式，返回紧凑单行规则（如 `button#login { display: flex; ... }`） */
 export function extractKeyStyles(element: Element): string {
   const style = getComputedStyleSafe(element);
-  if (!style) return '';
+  if (!style) {
+    logger.log('extractKeyStyles 跳过：无法读取计算样式', {
+      target: element?.tagName?.toLowerCase() ?? '(unknown)',
+    });
+    return '';
+  }
 
   const declarations: string[] = [];
   for (const spec of STYLE_SPECS) {

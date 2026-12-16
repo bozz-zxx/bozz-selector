@@ -1,4 +1,7 @@
+import { createLogger } from './logger';
 import type { ShortcutConfig } from './types';
+
+const logger = createLogger('shortcut');
 
 /** 默认元素选择快捷键：Alt + Shift + X，与历史版本保持一致 */
 export const DEFAULT_SHORTCUT: ShortcutConfig = {
@@ -139,7 +142,10 @@ export function normalizeShortcut(
   value: unknown,
   fallback: ShortcutConfig = DEFAULT_SHORTCUT,
 ): ShortcutConfig {
-  if (!isShortcutConfig(value)) return { ...fallback };
+  if (!isShortcutConfig(value)) {
+    logger.log('normalizeShortcut 配置非法，回退默认值', { fallback });
+    return { ...fallback };
+  }
   return {
     code: value.code,
     ctrl: value.ctrl,
@@ -163,8 +169,18 @@ export function matchesShortcut(event: ShortcutEventLike, config: ShortcutConfig
 
 /** 从录制中的键盘事件提取候选配置；只按修饰键或不支持的按键返回 null */
 export function shortcutFromKeyboardEvent(event: ShortcutEventLike): ShortcutConfig | null {
-  if (event.repeat || event.isComposing) return null;
-  if (isModifierCode(event.code)) return null;
+  if (event.repeat || event.isComposing) {
+    logger.log('shortcutFromKeyboardEvent 忽略：repeat/isComposing', {
+      code: event.code,
+      repeat: event.repeat ?? false,
+      isComposing: event.isComposing ?? false,
+    });
+    return null;
+  }
+  if (isModifierCode(event.code)) {
+    logger.log('shortcutFromKeyboardEvent 忽略：仅修饰键', { code: event.code });
+    return null;
+  }
 
   const candidate: ShortcutConfig = {
     code: event.code,
@@ -173,7 +189,12 @@ export function shortcutFromKeyboardEvent(event: ShortcutEventLike): ShortcutCon
     shift: event.shiftKey,
     meta: event.metaKey,
   };
-  return isShortcutConfig(candidate) ? candidate : null;
+  if (!isShortcutConfig(candidate)) {
+    logger.log('shortcutFromKeyboardEvent 配置非法', { candidate });
+    return null;
+  }
+  logger.log('shortcutFromKeyboardEvent 成功', { candidate });
+  return candidate;
 }
 
 /** 浏览器 / 系统保留组合，录制时拒绝 */

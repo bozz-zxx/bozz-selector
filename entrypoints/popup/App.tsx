@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { BrandLogoBadge } from '../../core/brand-logo';
 import { PRODUCT_NAME } from '../../core/constants';
+import { createLogger } from '../../core/logger';
 import {
   DEFAULT_SHORTCUT,
   formatShortcutCompact,
@@ -20,6 +21,7 @@ import {
   type PopupFeedbackTone,
 } from './actions';
 
+const logger = createLogger('popup');
 const FEEDBACK_DURATION_MS = 2800;
 
 const feedbackToneClasses: Record<PopupFeedbackTone, string> = {
@@ -67,6 +69,7 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     void fetchPageMode().then((pageMode) => {
+      logger.log('popup 静默同步页面模式', { pageMode });
       if (!cancelled) setMode(pageMode);
     });
     return () => {
@@ -80,6 +83,7 @@ export function App() {
     const isMac = isMacPlatform();
     void loadShortcutConfig().then((stored) => {
       if (cancelled) return;
+      logger.log('popup 加载快捷键配置', { hasStored: Boolean(stored) });
       setShortcutLabel(formatShortcutCompact(stored ?? DEFAULT_SHORTCUT, isMac));
     });
 
@@ -97,6 +101,7 @@ export function App() {
       if (areaName !== 'local') return;
       const change = changes[STORAGE_KEYS.shortcut];
       if (!change) return;
+      logger.log('popup 快捷键配置变化', { hasNewValue: Boolean(change.newValue) });
       setShortcutLabel(formatShortcutCompact(normalizeShortcut(change.newValue), isMac));
     };
 
@@ -110,9 +115,16 @@ export function App() {
   const runAction = useCallback(
     async (action: () => Promise<PopupActionResult>) => {
       if (busy) return;
+      logger.log('popup 执行操作开始');
       setBusy(true);
       try {
         const result = await action();
+        logger.log('popup 执行操作结果', {
+          ok: result.ok,
+          mode: result.mode ?? null,
+          shouldClose: result.shouldClose,
+          feedback: result.feedback ?? null,
+        });
         if (result.mode) setMode(result.mode);
         if (result.shouldClose) {
           window.close();
