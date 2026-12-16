@@ -12,7 +12,7 @@ export const EDITOR_COLLAPSED_HEIGHT = 44;
 /** 编辑器最小高度（px，含顶部拖动栏、正文输入区与底部工具栏） */
 export const EDITOR_MIN_HEIGHT = 102;
 /** 编辑器窗口最大高度占视口高度的比例（含拖动栏、正文与工具栏），超出后正文区域内部滚动 */
-export const EDITOR_MAX_VIEWPORT_RATIO = 0.85;
+export const EDITOR_MAX_VIEWPORT_RATIO = 0.425;
 /** 顶部拖动栏（14px）与外框上下边框（2px）总和（px），用于动态高度计算 */
 export const EDITOR_CONTENT_VERTICAL_PADDING = 16;
 /** 悬浮状态条高度（px） */

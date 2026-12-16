@@ -259,7 +259,7 @@ export function App({ controller }: { controller: AppController }) {
   }, []);
 
   // 显示高度完全随编辑区内容自动变化，不允许手动拖拽调整；
-  // 达到视口 85% 上限后高度保持稳定，正文区域改为内部滚动（见 height.ts / style.css）
+  // 达到视口 42.5% 上限后高度保持稳定，正文区域改为内部滚动（见 height.ts / style.css）
   const maxCapsuleHeight = computeMaxCapsuleHeight(viewportHeight);
   // contentHeight 由 EditorWindow 测量：正文输入区高度 + 底部工具栏高度
   const contentBasedHeight = contentHeight + EDITOR_CONTENT_VERTICAL_PADDING;

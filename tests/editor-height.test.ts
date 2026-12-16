@@ -11,10 +11,10 @@ import {
 import { computeAnchoredPosition } from '../entrypoints/content/editor/positioning';
 
 describe('编辑器最大高度与内部滚动策略', () => {
-  it('最大高度按视口高度 85% 计算，且不低于最小高度', () => {
-    expect(computeMaxCapsuleHeight(800)).toBe(680);
-    expect(computeMaxCapsuleHeight(1000)).toBe(850);
-    expect(computeMaxCapsuleHeight(801)).toBe(681);
+  it('最大高度按视口高度 42.5% 计算，且不低于最小高度', () => {
+    expect(computeMaxCapsuleHeight(800)).toBe(340);
+    expect(computeMaxCapsuleHeight(1000)).toBe(425);
+    expect(computeMaxCapsuleHeight(802)).toBe(341);
     // 视口极矮时不小于最小高度，保证输入框仍可用
     expect(computeMaxCapsuleHeight(80)).toBe(EDITOR_MIN_HEIGHT);
     expect(computeMaxCapsuleHeight(0)).toBe(EDITOR_MIN_HEIGHT);
