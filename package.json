@@ -2,7 +2,7 @@
   "name": "bozz-selector",
   "description": "在网页中可视化选择 DOM 元素，组合成 AI 编程提示词",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "wxt",
