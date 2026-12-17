@@ -21,7 +21,11 @@ vi.mock('wxt/browser', () => ({
 }));
 
 import { browser } from 'wxt/browser';
-import { DEFAULT_CLEAR_SHORTCUT, DEFAULT_SHORTCUT } from '../core/shortcut';
+import {
+  DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
+  DEFAULT_SHORTCUT,
+} from '../core/shortcut';
 import { STORAGE_KEYS } from '../core/storage';
 import { App } from '../entrypoints/options/App';
 
@@ -62,19 +66,23 @@ afterEach(() => {
 });
 
 describe('设置页快捷键配置', () => {
-  it('展示选择元素、清空输入框、保存元素截图三个快捷键及默认值', async () => {
+  it('展示五个快捷键（含呼出/收起输入框面板）及默认值', async () => {
     const { container, root } = await renderApp();
     const pick = container.querySelector<HTMLElement>('[data-shortcut-action="pick"]');
     const clear = container.querySelector<HTMLElement>('[data-shortcut-action="clear"]');
     const screenshot = container.querySelector<HTMLElement>('[data-shortcut-action="screenshot"]');
+    const panel = container.querySelector<HTMLElement>('[data-shortcut-action="panel"]');
 
     expect(pick).not.toBeNull();
     expect(clear).not.toBeNull();
     expect(screenshot).not.toBeNull();
+    expect(panel).not.toBeNull();
     expect(clear?.textContent).toContain('清空输入框');
     expect(clear?.textContent).toContain('Alt + Shift + C');
     expect(screenshot?.textContent).toContain('保存上一个选中元素截图');
     expect(screenshot?.textContent).toContain('Alt + Shift + S');
+    expect(panel?.textContent).toContain('呼出/收起输入框面板');
+    expect(panel?.textContent).toContain('Alt + Shift + E');
 
     await act(async () => {
       root.unmount();
@@ -118,6 +126,81 @@ describe('设置页快捷键配置', () => {
     expect(storageLocal.set).not.toHaveBeenCalledWith({
       [STORAGE_KEYS.shortcut]: candidate,
     });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('录制呼出/收起输入框面板快捷键后写入独立存储键', async () => {
+    const { container, root } = await renderApp();
+    const panelCard = container.querySelector<HTMLElement>('[data-shortcut-action="panel"]');
+    const recordButton = panelCard?.querySelector<HTMLButtonElement>('button');
+    await act(async () => {
+      recordButton?.click();
+    });
+
+    const candidate = {
+      code: 'KeyK',
+      ctrl: true,
+      alt: true,
+      shift: false,
+      meta: false,
+    };
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: 'KeyK',
+          key: 'k',
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await flush();
+
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.panelShortcut]: candidate,
+    });
+    expect(storageLocal.set).not.toHaveBeenCalledWith({
+      [STORAGE_KEYS.screenshotShortcut]: candidate,
+    });
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
+  it('新增的面板快捷键参与冲突校验，拒绝与其他功能重复的组合', async () => {
+    const { container, root } = await renderApp();
+    const screenshotCard = container.querySelector<HTMLElement>(
+      '[data-shortcut-action="screenshot"]',
+    );
+    const recordButton = screenshotCard?.querySelector<HTMLButtonElement>('button');
+    await act(async () => {
+      recordButton?.click();
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          code: DEFAULT_PANEL_SHORTCUT.code,
+          key: 'E',
+          altKey: DEFAULT_PANEL_SHORTCUT.alt,
+          shiftKey: DEFAULT_PANEL_SHORTCUT.shift,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await flush();
+
+    expect(storageLocal.set).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      '呼出/收起输入框面板',
+    );
 
     await act(async () => {
       root.unmount();
@@ -183,6 +266,34 @@ describe('设置页快捷键配置', () => {
       root.unmount();
     });
   });
+  it('恢复默认只写入呼出/收起输入框面板快捷键的默认值', async () => {
+    storageLocal.get.mockImplementation(async (key: string) => {
+      if (key === STORAGE_KEYS.panelShortcut) {
+        return {
+          [key]: { code: 'KeyK', ctrl: true, alt: true, shift: false, meta: false },
+        };
+      }
+      return {};
+    });
+    const { container, root } = await renderApp();
+    const panelCard = container.querySelector<HTMLElement>('[data-shortcut-action="panel"]');
+    const buttons = Array.from(panelCard?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+    const resetButton = buttons[1];
+    await act(async () => {
+      resetButton?.click();
+    });
+    await flush();
+
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.panelShortcut]: DEFAULT_PANEL_SHORTCUT,
+    });
+    expect(storageLocal.set).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
+
   it('不再渲染快捷键生效说明区块', async () => {
     const { container, root } = await renderApp();
     const panel = container.querySelector<HTMLElement>('#panel-shortcuts');
@@ -198,19 +309,20 @@ describe('设置页快捷键配置', () => {
     });
   });
 
-  it('四个快捷键设置项位于 2 列网格容器中，窄屏回落单列', async () => {
+  it('五个快捷键设置项位于 2 列网格容器中，窄屏回落单列', async () => {
     const { container, root } = await renderApp();
     const grid = container.querySelector<HTMLElement>('#panel-shortcuts [data-shortcut-grid]');
 
     expect(grid).not.toBeNull();
     expect(grid?.classList.contains('vpb-shortcut-grid')).toBe(true);
     const cards = Array.from(grid?.children ?? []) as HTMLElement[];
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(5);
     expect(cards.map((card) => card.dataset.shortcutAction)).toEqual([
       'pick',
       'area',
       'clear',
       'screenshot',
+      'panel',
     ]);
     for (const card of cards) {
       expect(card.querySelector('h3')).not.toBeNull();

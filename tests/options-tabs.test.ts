@@ -103,6 +103,8 @@ describe('设置页双 Tab 导航', () => {
     expect(container.querySelector('[data-vpb-area-scope-section]')).toBeNull();
 
     expect(shortcutsPanel?.querySelector('[data-shortcut-action="pick"]')).not.toBeNull();
+    expect(shortcutsPanel?.querySelector('[data-shortcut-action="panel"]')).not.toBeNull();
+    expect(getHeader(container).textContent).toContain('Alt+Shift+E');
     expect(shortcutsPanel?.textContent).not.toContain('快捷键生效说明');
     expect(shortcutsPanel?.textContent).toContain('操作方式');
     expect(shortcutsPanel?.textContent).toContain('限制与建议');

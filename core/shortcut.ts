@@ -42,6 +42,18 @@ export const DEFAULT_SCREENSHOT_SHORTCUT: ShortcutConfig = {
   meta: false,
 };
 
+/**
+ * 默认呼出/收起输入框面板快捷键：Alt + Shift + E。
+ * 与其余默认快捷键同修饰键、不同主键，且不在浏览器/系统保留组合内。
+ */
+export const DEFAULT_PANEL_SHORTCUT: ShortcutConfig = {
+  code: 'KeyE',
+  ctrl: false,
+  alt: true,
+  shift: true,
+  meta: false,
+};
+
 /** 允许录制的按键：字母、数字与 F1–F12 */
 const SUPPORTED_CODE_PATTERN = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2]))$/;
 

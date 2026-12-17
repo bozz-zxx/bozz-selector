@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AREA_SHORTCUT,
   DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
   DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
@@ -233,14 +234,27 @@ describe('新增快捷键默认值', () => {
     });
   });
 
-  it('四个默认快捷键互不冲突且均非浏览器保留或常用编辑组合', () => {
+  it('呼出/收起输入框面板默认为 Alt + Shift + E', () => {
+    expect(DEFAULT_PANEL_SHORTCUT).toEqual({
+      code: 'KeyE',
+      ctrl: false,
+      alt: true,
+      shift: true,
+      meta: false,
+    });
+    expect(formatShortcut(DEFAULT_PANEL_SHORTCUT)).toBe('Alt + Shift + E');
+    expect(formatShortcutCompact(DEFAULT_PANEL_SHORTCUT)).toBe('Alt+Shift+E');
+  });
+
+  it('五个默认快捷键互不冲突且均非浏览器保留或常用编辑组合', () => {
     const defaults = [
       DEFAULT_SHORTCUT,
       DEFAULT_AREA_SHORTCUT,
       DEFAULT_CLEAR_SHORTCUT,
       DEFAULT_SCREENSHOT_SHORTCUT,
+      DEFAULT_PANEL_SHORTCUT,
     ];
-    expect(new Set(defaults.map((item) => JSON.stringify(item))).size).toBe(4);
+    expect(new Set(defaults.map((item) => JSON.stringify(item))).size).toBe(5);
     for (const item of defaults) {
       expect(isReservedShortcut(item)).toBe(false);
       expect(isCommonEditingShortcut(item)).toBe(false);

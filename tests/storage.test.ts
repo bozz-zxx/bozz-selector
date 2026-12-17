@@ -19,7 +19,11 @@ import {
   normalizeAreaSelectScope,
 } from '../core/area-select-scope';
 import { DEFAULT_COPY_MODE, isCopyMode, normalizeCopyMode } from '../core/copy-mode';
-import { DEFAULT_AREA_SHORTCUT, DEFAULT_SHORTCUT } from '../core/shortcut';
+import {
+  DEFAULT_AREA_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
+  DEFAULT_SHORTCUT,
+} from '../core/shortcut';
 import {
   getContentStorageKey,
   getPageKey,
@@ -27,12 +31,14 @@ import {
   loadAreaShortcutConfig,
   loadClearShortcutConfig,
   loadCopyMode,
+  loadPanelShortcutConfig,
   loadScreenshotShortcutConfig,
   loadShortcutConfig,
   saveAreaSelectScope,
   saveAreaShortcutConfig,
   saveClearShortcutConfig,
   saveCopyMode,
+  savePanelShortcutConfig,
   saveScreenshotShortcutConfig,
   saveShortcutConfig,
   STORAGE_KEYS,
@@ -168,16 +174,37 @@ describe('范围选择与清空截图快捷键存储', () => {
     expect(storageLocal.get).toHaveBeenNthCalledWith(2, STORAGE_KEYS.screenshotShortcut);
   });
 
+  it('呼出/收起输入框面板使用独立存储键读写合法配置', async () => {
+    storageLocal.get.mockResolvedValue({
+      [STORAGE_KEYS.panelShortcut]: DEFAULT_PANEL_SHORTCUT,
+    });
+
+    await expect(loadPanelShortcutConfig()).resolves.toEqual(DEFAULT_PANEL_SHORTCUT);
+    expect(storageLocal.get).toHaveBeenCalledWith(STORAGE_KEYS.panelShortcut);
+
+    storageLocal.set.mockResolvedValue(undefined);
+    await expect(savePanelShortcutConfig(DEFAULT_PANEL_SHORTCUT)).resolves.toBe(true);
+    expect(storageLocal.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.panelShortcut]: DEFAULT_PANEL_SHORTCUT,
+    });
+  });
+
   it('缺失或非法时返回 null', async () => {
     storageLocal.get.mockResolvedValue({});
     await expect(loadAreaShortcutConfig()).resolves.toBeNull();
     await expect(loadClearShortcutConfig()).resolves.toBeNull();
     await expect(loadScreenshotShortcutConfig()).resolves.toBeNull();
+    await expect(loadPanelShortcutConfig()).resolves.toBeNull();
 
     storageLocal.get.mockResolvedValue({
       [STORAGE_KEYS.areaShortcut]: { ...DEFAULT_AREA_SHORTCUT, code: 'Escape' },
     });
     await expect(loadAreaShortcutConfig()).resolves.toBeNull();
+
+    storageLocal.get.mockResolvedValue({
+      [STORAGE_KEYS.panelShortcut]: { ...DEFAULT_PANEL_SHORTCUT, code: 'Escape' },
+    });
+    await expect(loadPanelShortcutConfig()).resolves.toBeNull();
   });
 
   it('写入独立存储键并返回 true', async () => {
@@ -207,6 +234,9 @@ describe('范围选择与清空截图快捷键存储', () => {
     ).resolves.toBe(false);
     await expect(
       saveAreaShortcutConfig({ ...DEFAULT_AREA_SHORTCUT, code: 'Escape' }),
+    ).resolves.toBe(false);
+    await expect(
+      savePanelShortcutConfig({ ...DEFAULT_PANEL_SHORTCUT, code: 'Escape' }),
     ).resolves.toBe(false);
     expect(storageLocal.set).not.toHaveBeenCalled();
   });

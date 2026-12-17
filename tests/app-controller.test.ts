@@ -167,6 +167,10 @@ function pressAreaShortcut(): KeyboardEvent {
   return pressKeys({ code: 'KeyZ', key: 'z', altKey: true, shiftKey: true });
 }
 
+function pressPanelShortcut(init: KeyboardEventInit = {}): KeyboardEvent {
+  return pressKeys({ code: 'KeyE', key: 'e', altKey: true, shiftKey: true, ...init });
+}
+
 function createAreaPickerStub() {
   return {
     start: vi.fn(),
@@ -1911,6 +1915,185 @@ describe('AppController 清空与截图快捷键', () => {
       controller.setScreenshotShortcut(customScreenshot);
       const customShot = pressKeys({ code: 'KeyP', key: 'p', ctrlKey: true, altKey: true });
       expect(customShot.defaultPrevented).toBe(true);
+    } finally {
+      controller.destroy();
+    }
+  });
+});
+
+describe('AppController 呼出/收起输入框面板快捷键', () => {
+  it('hidden 状态下按 Alt+Shift+E 显示并聚焦输入框，进入普通编辑态而非选择模式', () => {
+    vi.useFakeTimers();
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    const { editor, view, commands } = createEditorStub();
+    try {
+      controller.attachEditor(editor);
+      const event = pressPanelShortcut();
+      expect(event.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+      expect(picker.start).not.toHaveBeenCalled();
+      expect(areaPicker.start).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(0);
+      expect(commands.focus).toHaveBeenCalledWith(null, { scrollIntoView: false });
+      expect(view.focus).toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('editing 已显示时再次按下收起为 hidden，编辑器聚焦时也可触发', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('button');
+    shadow.appendChild(inner);
+    try {
+      controller.attachPluginHost(host);
+      controller.open();
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+
+      const closeEvent = new KeyboardEvent('keydown', {
+        code: 'KeyE',
+        key: 'e',
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      inner.dispatchEvent(closeEvent);
+      expect(closeEvent.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+
+      const openEvent = new KeyboardEvent('keydown', {
+        code: 'KeyE',
+        key: 'e',
+        altKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      inner.dispatchEvent(openEvent);
+      expect(openEvent.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+    } finally {
+      controller.destroy();
+      host.remove();
+    }
+  });
+
+  it('选择与范围选择态按下：已显示时收起并退出选择，隐藏时切到普通编辑态', () => {
+    const picker = createPickerStub();
+    const areaPicker = createAreaPickerStub();
+    const controller = new AppController({ picker, areaPicker });
+    try {
+      controller.open();
+      controller.togglePicking();
+      expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(true);
+      picker.stop.mockClear();
+      pressPanelShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+      expect(picker.stop).toHaveBeenCalled();
+
+      controller.open();
+      controller.toggleAreaSelecting();
+      expect(controller.mode).toBe('area-selecting');
+      expect(controller.editorVisible).toBe(true);
+      areaPicker.stop.mockClear();
+      pressPanelShortcut();
+      expect(controller.mode).toBe('hidden');
+      expect(controller.editorVisible).toBe(false);
+      expect(areaPicker.stop).toHaveBeenCalled();
+
+      // 从 hidden 直接进入选择模式时输入框尚未显示，按面板快捷键应显示并回到普通编辑态
+      controller.startPicking();
+      expect(controller.mode).toBe('selecting');
+      expect(controller.editorVisible).toBe(false);
+      picker.stop.mockClear();
+      pressPanelShortcut();
+      expect(controller.mode).toBe('editing');
+      expect(controller.editorVisible).toBe(true);
+      expect(picker.stop).toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('支持自定义面板快捷键与 setter 热切换，并忽略组合输入与长按重复事件', () => {
+    const customPanel: ShortcutConfig = {
+      code: 'KeyK',
+      ctrl: true,
+      alt: true,
+      shift: false,
+      meta: false,
+    };
+    const controller = new AppController({
+      picker: createPickerStub(),
+      panelShortcut: customPanel,
+    });
+    try {
+      const composingEvent = pressPanelShortcut({ isComposing: true });
+      expect(composingEvent.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('hidden');
+
+      const repeatEvent = pressPanelShortcut({ repeat: true });
+      expect(repeatEvent.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('hidden');
+
+      const defaultEvent = pressPanelShortcut();
+      expect(defaultEvent.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('hidden');
+
+      const customEvent = pressKeys({ code: 'KeyK', key: 'k', ctrlKey: true, altKey: true });
+      expect(customEvent.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+
+      controller.setPanelShortcut({
+        code: 'KeyJ',
+        ctrl: true,
+        alt: true,
+        shift: false,
+        meta: false,
+      });
+      controller.close();
+      const oldCustom = pressKeys({ code: 'KeyK', key: 'k', ctrlKey: true, altKey: true });
+      expect(oldCustom.defaultPrevented).toBe(false);
+      expect(controller.mode).toBe('hidden');
+
+      const newCustom = pressKeys({ code: 'KeyJ', key: 'j', ctrlKey: true, altKey: true });
+      expect(newCustom.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('editing');
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('不再改变现有 Alt+Shift+X 等快捷键的行为', () => {
+    const picker = createPickerStub();
+    const controller = new AppController({ picker });
+    try {
+      const pickEvent = pressShortcut();
+      expect(pickEvent.defaultPrevented).toBe(true);
+      expect(controller.mode).toBe('selecting');
+      expect(picker.start).toHaveBeenCalledTimes(1);
+
+      const panelEvent = pressPanelShortcut();
+      expect(panelEvent.defaultPrevented).toBe(true);
+      // 隐藏面板的选择态按面板快捷键回到普通编辑态，同时停掉选择器
+      expect(controller.mode).toBe('editing');
+      expect(picker.stop).toHaveBeenCalled();
     } finally {
       controller.destroy();
     }
