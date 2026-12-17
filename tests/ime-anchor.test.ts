@@ -1,7 +1,7 @@
 import { Schema, type Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { AllSelection, EditorState, TextSelection } from '@tiptap/pm/state';
 import { describe, expect, it } from 'vitest';
-import { ZERO_WIDTH_SPACE } from '../core/constants';
+import { TAG_DELETE_META, ZERO_WIDTH_SPACE } from '../core/constants';
 import { createImeAnchorPlugin } from '../entrypoints/content/editor/extensions/ImeAnchor';
 
 const schema = new Schema({
@@ -20,6 +20,12 @@ const schema = new Schema({
       group: 'inline',
       atom: true,
       attrs: { path: { default: '' } },
+    },
+    screenshotBlock: {
+      inline: true,
+      group: 'inline',
+      atom: true,
+      attrs: { blockId: { default: null }, screenshot: { default: null } },
     },
   },
 });
@@ -46,6 +52,16 @@ function getElementBlockIds(doc: ProseMirrorNode): string[] {
   const ids: string[] = [];
   doc.descendants((node) => {
     if (node.type.name === 'elementBlock') {
+      ids.push(String(node.attrs.blockId));
+    }
+  });
+  return ids;
+}
+
+function getScreenshotBlockIds(doc: ProseMirrorNode): string[] {
+  const ids: string[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === 'screenshotBlock') {
       ids.push(String(node.attrs.blockId));
     }
   });
@@ -124,6 +140,62 @@ describe('ImeAnchor 锚点不变量与 IME 防覆盖卫士', () => {
 
     const next = state.apply(state.tr.delete(1, 2));
     expect(getElementBlockIds(next.doc)).toEqual([]);
+  });
+
+  it('组合期带显式删除标记的元素标签事务正常删除，不被防覆盖卫士恢复', () => {
+    const div1 = schema.node('elementBlock', { blockId: 'div-1' });
+    const state = createState([div1, schema.text(ZERO_WIDTH_SPACE)]);
+
+    const deleteTr = state.tr
+      .delete(1, 2)
+      .setMeta('composition', 1)
+      .setMeta(TAG_DELETE_META, true);
+    const next = state.apply(deleteTr);
+
+    expect(getElementBlockIds(next.doc)).toEqual([]);
+  });
+
+  it('组合期（120ms 保护窗口）带显式删除标记的页面路径标签事务不被恢复', () => {
+    const pathTag = schema.node('pagePathTag', { path: '/orders?tab=1' });
+    let state = createState([pathTag, schema.text(ZERO_WIDTH_SPACE)]);
+    // 模拟 compositionend 后紧接着点击叉号：事务已不在组合期，但仍在 120ms 保护窗口内
+    const view = {
+      state,
+      root: document,
+      composing: false,
+      hasFocus: () => true,
+      dispatch(tr: typeof state.tr) {
+        state = state.apply(tr);
+      },
+    };
+    const plugin = createImeAnchorPlugin();
+    const handler = plugin.props.handleDOMEvents?.compositionend as
+      | ((view: unknown) => boolean)
+      | undefined;
+    expect(handler).toBeTypeOf('function');
+    handler?.(view);
+
+    const deleteTr = state.tr.delete(1, 2).setMeta(TAG_DELETE_META, true);
+    const next = state.apply(deleteTr);
+
+    expect(getPagePathTags(next.doc)).toEqual([]);
+  });
+
+  it('截图缩略图删除事务正常生效，且不受组合期防覆盖逻辑影响', () => {
+    const screenshot = schema.node('screenshotBlock', {
+      blockId: 'shot-1',
+      screenshot: { id: 'shot-1', dataUrl: 'data:image/png;base64,aa' },
+    });
+    const state = createState([screenshot, schema.text(ZERO_WIDTH_SPACE)]);
+
+    const next = state.apply(
+      state.tr
+        .delete(1, 2)
+        .setMeta('composition', 1)
+        .setMeta(TAG_DELETE_META, true),
+    );
+
+    expect(getScreenshotBlockIds(next.doc)).toEqual([]);
   });
 
   it('页面路径标签同样具备锚点不变量：零宽空格被删后自动补回', () => {
