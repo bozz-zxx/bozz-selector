@@ -14,7 +14,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - `npm run dev`：WXT 开发模式，自动启动 Chrome 并加载扩展、热更新（package.json `dev: wxt`；README）。`npm run dev:edge` 使用 Edge（`wxt -b edge`）。
 - `npm run build`：生产构建，产物在 `.output/chrome-mv3`（package.json `build: wxt build`；已实测通过）。`npm run build:edge` 构建 Edge 版本，`npm run zip` 打包（package.json）。
 - `npm run compile`：`tsc --noEmit` 类型检查（package.json；已实测通过）。它依赖 `.wxt/tsconfig.json`，若 `.wxt` 缺失需先执行 `npx wxt prepare`。
-- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 24 个文件、343 个用例全部通过）。
+- `npm run test`：Vitest 全量单元测试（`vitest run`，happy-dom，匹配 `tests/**/*.test.ts`）（package.json、vitest.config.ts；已实测 25 个文件、349 个用例全部通过）。
 - `npx vitest run tests/positioning.test.ts`：只运行单个测试文件（已实测）。
 - `npm run test:page`：启动本地静态服务器并在 `http://127.0.0.1:4173/test-page.html` 提供手动测试页（package.json、scripts/serve-test-page.mjs；README）。
 - `npm run icons`：重新生成 `public/icon/*.png`（package.json、scripts/generate-icons.mjs）。
