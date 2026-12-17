@@ -31,6 +31,9 @@ export class ElementPicker {
   private overlay: HighlightLayer;
   private readonly options: ElementPickerOptions;
   private previousCursor: { value: string; priority: string } | null = null;
+  /** 记录本次 pointerup 已处理的选中目标，用于拦截紧随其后的兼容 click 并避免重复插入 */
+  private pointerUpHandledTarget: Element | null = null;
+  private pointerUpHandledTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: ElementPickerOptions) {
     this.options = options;
@@ -51,8 +54,8 @@ export class ElementPicker {
     document.addEventListener('mousemove', this.handleMouseMove, true);
     document.addEventListener('mousedown', this.blockEvent, true);
     document.addEventListener('mouseup', this.blockEvent, true);
-    document.addEventListener('pointerdown', this.blockEvent, true);
-    document.addEventListener('pointerup', this.blockEvent, true);
+    document.addEventListener('pointerdown', this.handlePointerDown, true);
+    document.addEventListener('pointerup', this.handlePointerUp, true);
     document.addEventListener('click', this.handleClick, true);
     document.addEventListener('keydown', this.handleKeyDown, true);
     window.addEventListener('scroll', this.handleReposition, true);
@@ -68,8 +71,8 @@ export class ElementPicker {
     document.removeEventListener('mousemove', this.handleMouseMove, true);
     document.removeEventListener('mousedown', this.blockEvent, true);
     document.removeEventListener('mouseup', this.blockEvent, true);
-    document.removeEventListener('pointerdown', this.blockEvent, true);
-    document.removeEventListener('pointerup', this.blockEvent, true);
+    document.removeEventListener('pointerdown', this.handlePointerDown, true);
+    document.removeEventListener('pointerup', this.handlePointerUp, true);
     document.removeEventListener('click', this.handleClick, true);
     document.removeEventListener('keydown', this.handleKeyDown, true);
     window.removeEventListener('scroll', this.handleReposition, true);
@@ -77,6 +80,7 @@ export class ElementPicker {
 
     this.target = null;
     this.overlay.hide();
+    this.clearPointerUpHandled();
     this.restoreCursor();
   }
 
@@ -161,11 +165,99 @@ export class ElementPicker {
     event.stopPropagation();
   };
 
+  private handlePointerDown = (event: PointerEvent): void => {
+    if (!this.active) return;
+    if (this.pathContainsPlugin(event)) return;
+
+    // 新的按下开始新的交互，清除上一次 pointerup 留下的 click 去重状态
+    this.clearPointerUpHandled();
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    if (!this.active) return;
+    if (this.pathContainsPlugin(event)) return;
+
+    // 保持原有 pointerup 的页面拦截：不触发页面默认行为与冒泡
+    event.preventDefault();
+    event.stopPropagation();
+
+    // pointerup 的 button 表示本次抬起的按键，仅响应左键/主按钮
+    if (event.button !== 0) return;
+
+    const target = this.resolveTarget(event);
+    logger.log('pointerup 确认选择', {
+      target: describeElement(target),
+      modifiers: {
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        shift: event.shiftKey,
+        meta: event.metaKey,
+      },
+      button: event.button,
+      pointerType: event.pointerType,
+    });
+    if (!target) return;
+
+    event.stopImmediatePropagation();
+    this.markPointerUpHandled(target);
+
+    // 已选择过的元素禁止重复选择，保持当前选择模式以便继续选其他元素
+    if (this.options.isElementSelected?.(target)) {
+      logger.log('pointerup 目标已选过，忽略', { target: describeElement(target) });
+      this.options.onAlreadySelected?.(target);
+      return;
+    }
+
+    this.options.onPick(target, { keepActive: true });
+  };
+
+  private markPointerUpHandled(target: Element): void {
+    this.pointerUpHandledTarget = target;
+    this.clearPointerUpHandledTimer();
+    // 兼容 click 紧随 pointerup 同步派发，兜底定时器避免 disabled 元素没有 click 时残留状态
+    this.pointerUpHandledTimer = setTimeout(() => {
+      this.pointerUpHandledTarget = null;
+      this.pointerUpHandledTimer = null;
+    }, 0);
+  }
+
+  private clearPointerUpHandledTimer(): void {
+    if (this.pointerUpHandledTimer !== null) {
+      clearTimeout(this.pointerUpHandledTimer);
+      this.pointerUpHandledTimer = null;
+    }
+  }
+
+  private clearPointerUpHandled(): void {
+    this.pointerUpHandledTarget = null;
+    this.clearPointerUpHandledTimer();
+  }
+
   private handleClick = (event: MouseEvent): void => {
     if (!this.active) return;
     if (this.pathContainsPlugin(event)) return;
 
     const target = this.resolveTarget(event);
+    if (this.pointerUpHandledTarget !== null) {
+      const handledTarget = this.pointerUpHandledTarget;
+      if (target === handledTarget || !handledTarget.isConnected) {
+        // 这个 click 是 pointerup 的兼容事件：只拦截页面行为，不重复选择/提示
+        logger.log('click 与 pointerup 重复，仅拦截不重复选择', {
+          target: describeElement(target),
+          handledTarget: describeElement(handledTarget),
+        });
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        this.clearPointerUpHandled();
+        return;
+      }
+      // 目标不一致说明是新的点击交互，清理上一次 pointerup 的去重状态
+      this.clearPointerUpHandled();
+    }
+
     logger.log('click 确认选择', {
       target: describeElement(target),
       modifiers: {

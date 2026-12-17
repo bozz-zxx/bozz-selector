@@ -51,6 +51,23 @@ function mouse(
   return event;
 }
 
+function pointer(
+  target: EventTarget,
+  type: string,
+  init: { clientX?: number; clientY?: number; button?: number; pointerType?: string } = {},
+): PointerEvent {
+  const event = new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
+    button: init.button ?? 0,
+    pointerType: init.pointerType ?? 'mouse',
+  });
+  target.dispatchEvent(event);
+  return event;
+}
+
 function buildCard(): HTMLElement {
   document.body.innerHTML = `
     <div id="card">
@@ -149,11 +166,18 @@ describe('AreaPicker 生命周期与光标', () => {
       expect(document.documentElement.style.getPropertyValue('cursor')).toBe('crosshair');
       const docAdded = addDocSpy.mock.calls.length;
       const winAdded = addWinSpy.mock.calls.length;
+      const pointerEvents = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'];
+      expect(addDocSpy.mock.calls.map(([type]) => type)).toEqual(
+        expect.arrayContaining(pointerEvents),
+      );
 
       picker.stop();
       expect(picker.isActive).toBe(false);
       expect(removeDocSpy.mock.calls.length).toBe(docAdded);
       expect(removeWinSpy.mock.calls.length).toBe(winAdded);
+      expect(removeDocSpy.mock.calls.map(([type]) => type)).toEqual(
+        expect.arrayContaining(pointerEvents),
+      );
       expect(document.documentElement.style.getPropertyValue('cursor')).toBe('');
 
       picker.stop();
@@ -494,6 +518,144 @@ describe('AreaPicker 拖拽框选交互', () => {
       noHorizontalScrollBy.mockRestore();
       noHorizontal.rafSpy.mockRestore();
       noHorizontal.cafSpy.mockRestore();
+    }
+  });
+
+  it('可从 disabled button 上 pointerdown 开始拖拽，pointermove 更新选区，pointerup 完成 onSelect', () => {
+    document.body.innerHTML = `
+      <div id="card">
+        <h2 id="title">卡片标题</h2>
+        <button id="disabled-action" disabled>禁用操作</button>
+      </div>
+    `;
+    const card = document.getElementById('card')!;
+    const disabledButton = document.getElementById('disabled-action')!;
+    setRect(card, 100, 100, 300, 200);
+    setRect(document.getElementById('title')!, 120, 120, 160, 24);
+    setRect(disabledButton, 120, 200, 80, 32);
+    const { picker, onSelect } = createPicker({ getScope: () => 'all' });
+    try {
+      picker.start();
+      const down = pointer(disabledButton, 'pointerdown', { clientX: 50, clientY: 50 });
+      expect(down.defaultPrevented).toBe(true);
+      expect(picker.isDragging).toBe(true);
+
+      const move = pointer(document, 'pointermove', { clientX: 450, clientY: 350 });
+      expect(move.defaultPrevented).toBe(true);
+      const box = document.querySelector<HTMLElement>('[data-vpb-area-box="box"]');
+      expect(box?.style.display).toBe('block');
+      expect(document.querySelector<HTMLElement>('[data-vpb-area-box="label"]')?.textContent).toBe(
+        '3 个元素',
+      );
+
+      const up = pointer(document, 'pointerup', { clientX: 450, clientY: 350 });
+      expect(up.defaultPrevented).toBe(true);
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      const [elements, selectionRect] = onSelect.mock.calls[0] as [
+        Element[],
+        { left: number; top: number; right: number; bottom: number },
+      ];
+      expect(elements.map((element) => element.id)).toEqual(['card', 'title', 'disabled-action']);
+      expect(selectionRect).toMatchObject({ left: 50, top: 50, right: 450, bottom: 350 });
+      expect(picker.isDragging).toBe(false);
+      expect(picker.isActive).toBe(true);
+
+      // 松手后紧随的 click 被拦截
+      const clickEvent = mouse(card, 'click');
+      expect(clickEvent.defaultPrevented).toBe(true);
+    } finally {
+      picker.destroy();
+    }
+  });
+
+  it('pointer 与 mouse 混合序列不重复启动拖拽、不重复回调 onSelect 并拦截兼容 mouseup/click', () => {
+    const card = buildCard();
+    const { picker, onSelect } = createPicker();
+    try {
+      picker.start();
+      const down = pointer(document.body, 'pointerdown', { clientX: 50, clientY: 50 });
+      expect(down.defaultPrevented).toBe(true);
+      const mouseDown = mouse(document.body, 'mousedown', { clientX: 20, clientY: 20 });
+      expect(mouseDown.defaultPrevented).toBe(true);
+      expect(picker.isDragging).toBe(true);
+
+      pointer(document, 'pointermove', { clientX: 450, clientY: 350 });
+      mouse(document, 'mousemove', { clientX: 450, clientY: 350 });
+      const up = pointer(document, 'pointerup', { clientX: 450, clientY: 350 });
+      expect(up.defaultPrevented).toBe(true);
+      const mouseUp = mouse(document, 'mouseup', { clientX: 450, clientY: 350 });
+      expect(mouseUp.defaultPrevented).toBe(true);
+
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      const [elements, selectionRect] = onSelect.mock.calls[0] as [
+        Element[],
+        { left: number; top: number; right: number; bottom: number },
+      ];
+      expect(elements).toEqual([card]);
+      // mousedown 未重新启动拖拽，起点仍为 pointerdown 坐标
+      expect(selectionRect).toMatchObject({ left: 50, top: 50, right: 450, bottom: 350 });
+      expect(picker.isDragging).toBe(false);
+      expect(picker.isActive).toBe(true);
+
+      const clickEvent = mouse(card, 'click');
+      expect(clickEvent.defaultPrevented).toBe(true);
+    } finally {
+      picker.destroy();
+    }
+  });
+
+  it('pointercancel 取消当前拖拽，不回调 onSelect 并隐藏选框', () => {
+    buildCard();
+    const { picker, onSelect } = createPicker();
+    try {
+      picker.start();
+      pointer(document.body, 'pointerdown', { clientX: 50, clientY: 50 });
+      pointer(document, 'pointermove', { clientX: 450, clientY: 350 });
+      expect(picker.isDragging).toBe(true);
+
+      const cancel = pointer(document, 'pointercancel', { clientX: 450, clientY: 350 });
+      expect(cancel.defaultPrevented).toBe(true);
+      expect(picker.isDragging).toBe(false);
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(document.querySelector<HTMLElement>('[data-vpb-area-box="box"]')?.style.display).toBe(
+        'none',
+      );
+      expect(picker.isActive).toBe(true);
+    } finally {
+      picker.destroy();
+    }
+  });
+
+  it('忽略插件宿主内与插件覆盖层上的 pointerdown，不开始框选', () => {
+    buildCard();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('button');
+    shadow.appendChild(inner);
+    const overlay = document.createElement('div');
+    overlay.setAttribute('data-vpb-area-box', 'box');
+    document.body.appendChild(overlay);
+
+    const { picker, onSelect } = createPicker({ getPluginRoot: () => host });
+    try {
+      picker.start();
+      const hostDown = pointer(inner, 'pointerdown', { clientX: 550, clientY: 150 });
+      expect(hostDown.defaultPrevented).toBe(false);
+      pointer(document, 'pointermove', { clientX: 650, clientY: 250 });
+      pointer(document, 'pointerup', { clientX: 650, clientY: 250 });
+      expect(picker.isDragging).toBe(false);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      const overlayDown = pointer(overlay, 'pointerdown', { clientX: 150, clientY: 150 });
+      expect(overlayDown.defaultPrevented).toBe(true);
+      expect(picker.isDragging).toBe(false);
+      pointer(document, 'pointermove', { clientX: 350, clientY: 250 });
+      pointer(document, 'pointerup', { clientX: 350, clientY: 250 });
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(picker.isActive).toBe(true);
+    } finally {
+      picker.destroy();
     }
   });
 
