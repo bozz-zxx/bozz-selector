@@ -9,6 +9,7 @@ import {
   formatElementSnapshot,
   hasPagePathTag,
 } from '../core/prompt-builder';
+import { ZERO_WIDTH_SPACE } from '../core/constants';
 import type { ElementSnapshot } from '../core/types';
 
 function makeSnapshot(overrides: Partial<ElementSnapshot> = {}): ElementSnapshot {
@@ -242,6 +243,58 @@ describe('buildPromptText', () => {
     expect(text).toContain('请修改按钮颜色');
   });
 
+  it('元素标签后的自动空格与零宽空格不产生多余空行，用户文字内部空格保留', () => {
+    const first = makeSnapshot({ id: 'a' });
+    const second = makeSnapshot({
+      id: 'b',
+      tagName: 'a',
+      text: '注册',
+      html: '<a class="register-btn">注册</a>',
+    });
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        paragraph(
+          elementNode(first),
+          textNode(`${ZERO_WIDTH_SPACE} `),
+          elementNode(second),
+          textNode(`${ZERO_WIDTH_SPACE} 请把 按钮 改红`),
+        ),
+      ],
+    };
+
+    const normal = buildPromptText(doc, 'normal');
+    expect(normal).toBe(
+      [
+        formatElementSnapshot(first, 1, 'normal'),
+        formatElementSnapshot(second, 2, 'normal'),
+        '请把 按钮 改红',
+      ].join('\n\n'),
+    );
+    expect(normal).not.toContain(ZERO_WIDTH_SPACE);
+    expect(normal).not.toContain('\n\n\n');
+
+    const compact = buildPromptText(doc, 'compact');
+    expect(compact.split('\n')).toEqual([
+      '【元素 1】标签：button 文本：登录',
+      'HTML：<button id="login">登录</button>',
+      '【元素 2】标签：a 文本：注册',
+      'HTML：<a>注册</a>',
+      '请把 按钮 改红',
+    ]);
+
+    const trailingOnly: JSONContent = {
+      type: 'doc',
+      content: [paragraph(elementNode(first), textNode(`${ZERO_WIDTH_SPACE} `))],
+    };
+    expect(buildPromptText(trailingOnly, 'normal')).toBe(
+      formatElementSnapshot(first, 1, 'normal'),
+    );
+    expect(buildPromptText(trailingOnly, 'compact')).toBe(
+      ['【元素 1】标签：button 文本：登录', 'HTML：<button id="login">登录</button>'].join('\n'),
+    );
+  });
+
   it('超长内容会被截断', () => {
     const doc: JSONContent = {
       type: 'doc',
@@ -313,11 +366,12 @@ describe('统计函数', () => {
     expect(countElementBlocks(null)).toBe(0);
   });
 
-  it('countTextCharacters 忽略元素标签、输入法锚点与空白', () => {
+  it('countTextCharacters 忽略元素标签、输入法锚点与空白（含标签后自动空格）', () => {
     const doc: JSONContent = {
       type: 'doc',
       content: [
-        paragraph(elementNode(snapshot), textNode('​你好 世界')),
+        paragraph(elementNode(snapshot), textNode(`${ZERO_WIDTH_SPACE} 你好 世界`)),
+        paragraph(elementNode(snapshot), textNode(`${ZERO_WIDTH_SPACE} `)),
         paragraph(textNode('abc​')),
       ],
     };

@@ -44,8 +44,8 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 编辑器是 Tiptap 文档，唯一自定义节点 `elementBlock`（`entrypoints/content/editor/extensions/ElementBlock.ts`）是**行内原子节点**，完整 `ElementSnapshot` 存在节点 `attrs.snapshot` 中，React NodeView `ElementTag` 只渲染彩色标签。
 
-- 插入逻辑在 `AppController.insertSnapshot`：始终追加到文档末尾，插入 `[elementBlock, 零宽空格文本节点]`，再执行 `setTextSelection(appendAt + 2)`。标签和零宽空格各占 1 个位置，改节点结构时必须同步这段偏移计算。
-- 零宽空格（`ZERO_WIDTH_SPACE`，`core/constants.ts`）是中文输入法的组合锚点；导出、复制和字数统计都会过滤它。
+- 插入逻辑在 `AppController.appendInlineTagAtEnd`：始终追加到文档末尾。`insertSnapshot` 插入 `[elementBlock, 零宽空格+普通空格文本节点]` 并执行 `setTextSelection(appendAt + 3)`；页面路径标签与元素截图仍只插入 `[节点, 零宽空格文本节点]` 并定位到 `appendAt + 2`。改节点结构时必须同步这段偏移计算。
+- 零宽空格（`ZERO_WIDTH_SPACE`，`core/constants.ts`）是中文输入法的组合锚点，元素标签后还会自动追加一个普通 ASCII 空格（与零宽空格在同一文本节点内，光标停在空格之后）；导出、复制和字数统计都会过滤零宽空格，导出层会对文本段 trim，因此标签后的自动空格不会产生多余空白或空行，用户文字内部空格保留。
 - 标签上显示的编号不是存储数据，而是 `style.css` 里的 CSS counter（`.vpb-element-tag`）按文档顺序生成；删除标签后自动重排。导出时 `buildPromptText` 再按文档顺序重新编号（`【元素 N】`）。
 - 导出与复制：`core/prompt-builder.ts` 的 `buildPromptText` 按显示顺序遍历顶层 block 的行内内容，混排文字与元素块；`buildCopyText` 在开头加 `页面路径: <pathname+search>`；超过 `MAX_PROMPT_LENGTH`（60000）截断。
 - 持久化和复制都以 `editor.getJSON()` 为准。`ElementBlock` 的 `renderHTML` 只输出占位 `span[data-element-block]`，`parseHTML` 不恢复 snapshot，因此 `editor.getHTML()` 不能还原元素数据。
@@ -83,7 +83,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 
 1. **保持 Shadow DOM 边界**：content 侧样式只写在 `entrypoints/content/editor/style.css`（由 `mount.tsx` 引入，WXT 以 `cssInjectionMode: 'ui'` 注入 shadow root），不要添加会作用到宿主页面的全局样式。任何 document/window 级监听都要用 `composedPath()` 判断插件宿主并忽略插件内部事件，参考 `ElementPicker.pathContainsPlugin`。`AppController` 的快捷键是唯一例外：它需要在编辑器聚焦时也能切换选择模式，靠 `isComposing` 与录制页的编辑组合黑名单兜底。
 2. **ElementBlock 是数据载体**：快照必须保持 JSON 可序列化；不要依赖 `getHTML()` 持久化。修改节点定义时，同步检查 `buildPromptText`、`countElementBlocks` / `countTextCharacters`、插入时的位置偏移、`Editor.tsx` 的统计和 `style.css` 的 counter。
-3. **不要改动标签的不可选中语义**：`ElementBlock` 的 `selectable: false` / `draggable: false`，以及用 CSS counter 而非在 NodeView 中订阅 transaction 生成编号，都是为了不破坏中文输入法组合与 ProseMirror 选区；标签旁的零宽空格也不能删。
+3. **不要改动标签的不可选中语义**：`ElementBlock` 的 `selectable: false` / `draggable: false`，以及用 CSS counter 而非在 NodeView 中订阅 transaction 生成编号，都是为了不破坏中文输入法组合与 ProseMirror 选区；标签旁的零宽空格（以及元素标签后的自动空格）也不能删。
 4. **Schema 是刻意压平的**：`Editor.tsx` 禁用了 StarterKit 的 heading、列表、引用、代码块、行内样式等节点。`buildPromptText` 只遍历顶层 block 的行内内容；若要启用嵌套块节点（列表、引用等），必须先扩展导出逻辑，否则嵌套块中的文字会被无分隔地直接拼接、丢失块级结构。
 5. **内容加载完成前不要保存**：`Editor.tsx` 用 `loadedRef` 阻止恢复完成前的 `onUpdate` 触发保存，否则会用空文档覆盖已存内容。新增存储键时保持版本化命名，并校验 `doc.type === 'doc'`。
 6. **聚焦逻辑有输入法与节流兜底**：`focusEditorSoon` 在 `editor.view.composing` 时等待 `compositionend`，`ensureEditorFocus` 在 60ms 后兜底调用 `view.focus()`（Tiptap 的 focus 依赖 rAF，后台页可能不执行）。重构聚焦时保留这两处。
