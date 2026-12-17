@@ -41,9 +41,14 @@ const PLUGIN_OVERLAY_SELECTOR = [
  */
 const logger = createLogger('picker-area');
 
+type DragSource = 'pointer' | 'mouse';
+
 export class AreaPicker {
   private active = false;
   private dragging = false;
+  private dragSource: DragSource | null = null;
+  private pointerMouseUpPending = false;
+  private pointerMouseUpTimer: ReturnType<typeof setTimeout> | null = null;
   private moved = false;
   private startClientX = 0;
   private startClientY = 0;
@@ -82,6 +87,10 @@ export class AreaPicker {
       scope: this.options.getScope?.(),
     });
 
+    document.addEventListener('pointerdown', this.handlePointerDown, true);
+    document.addEventListener('pointermove', this.handlePointerMove, true);
+    document.addEventListener('pointerup', this.handlePointerUp, true);
+    document.addEventListener('pointercancel', this.handlePointerCancel, true);
     document.addEventListener('mousedown', this.handleMouseDown, true);
     document.addEventListener('mousemove', this.handleMouseMove, true);
     document.addEventListener('mouseup', this.handleMouseUp, true);
@@ -100,6 +109,10 @@ export class AreaPicker {
     this.active = false;
     logger.log('stop 退出范围选择模式', { dragging: this.dragging, moved: this.moved });
 
+    document.removeEventListener('pointerdown', this.handlePointerDown, true);
+    document.removeEventListener('pointermove', this.handlePointerMove, true);
+    document.removeEventListener('pointerup', this.handlePointerUp, true);
+    document.removeEventListener('pointercancel', this.handlePointerCancel, true);
     document.removeEventListener('mousedown', this.handleMouseDown, true);
     document.removeEventListener('mousemove', this.handleMouseMove, true);
     document.removeEventListener('mouseup', this.handleMouseUp, true);
@@ -140,6 +153,37 @@ export class AreaPicker {
     return Boolean(element?.closest(PLUGIN_OVERLAY_SELECTOR));
   }
 
+  private handlePointerDown = (event: PointerEvent): void => {
+    if (!this.active) return;
+    if (event.button !== 0) return;
+    if (this.pathContainsPlugin(event)) return;
+
+    // 在页面区域按下时阻止页面默认行为（文字选中、图片拖拽、焦点转移等）
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (this.dragging) {
+      // 已有拖拽进行中（如重复按下），不重复启动
+      logger.log('pointerdown 拖拽已在进行，忽略', { dragSource: this.dragSource });
+      return;
+    }
+
+    const target = this.resolveEventElement(event);
+    logger.log('pointerdown 开始拖拽', {
+      target: describeElement(target),
+      isPluginOverlay: this.isPluginOverlay(target),
+      button: event.button,
+      pointerType: event.pointerType,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY,
+    });
+    if (this.isPluginOverlay(target)) return;
+
+    this.startDrag(event, 'pointer');
+  };
+
   private handleMouseDown = (event: MouseEvent): void => {
     if (!this.active) return;
     if (event.button !== 0) return;
@@ -148,6 +192,12 @@ export class AreaPicker {
     // 在页面区域按下时阻止页面默认行为（文字选中、图片拖拽、焦点转移等）
     event.preventDefault();
     event.stopPropagation();
+
+    // 真实浏览器中 pointerdown 先于 mousedown：同一次拖拽已由 pointer 启动，忽略兼容 mousedown
+    if (this.dragging && this.dragSource === 'pointer') {
+      logger.log('mousedown 与 pointerdown 重复，忽略');
+      return;
+    }
 
     const target = this.resolveEventElement(event);
     logger.log('mousedown 开始拖拽', {
@@ -161,9 +211,14 @@ export class AreaPicker {
     });
     if (this.isPluginOverlay(target)) return;
 
+    this.startDrag(event, 'mouse');
+  };
+
+  private startDrag(event: MouseEvent | PointerEvent, source: DragSource): void {
     this.cancelDrag();
     this.clearSuppressClick();
     this.dragging = true;
+    this.dragSource = source;
     this.moved = false;
     this.startClientX = event.clientX;
     this.startClientY = event.clientY;
@@ -177,17 +232,30 @@ export class AreaPicker {
       pluginRoot: this.options.getPluginRoot(),
       scrollOffset: { x: window.scrollX, y: window.scrollY },
     });
-    logger.log('mousedown 候选元素收集完成', {
+    logger.log(`${source} 候选元素收集完成`, {
       candidateCount: this.candidates.length,
       startPageX: this.startPageX,
       startPageY: this.startPageY,
     });
+  }
+
+  private handlePointerMove = (event: PointerEvent): void => {
+    this.handleDragMove(event);
   };
 
   private handleMouseMove = (event: MouseEvent): void => {
+    this.handleDragMove(event);
+  };
+
+  private handleDragMove(event: MouseEvent | PointerEvent): void {
     if (!this.active || !this.dragging) return;
     event.preventDefault();
     event.stopPropagation();
+
+    // pointermove 与兼容 mousemove 坐标一致时跳过重复更新
+    if (this.moved && event.clientX === this.lastClientX && event.clientY === this.lastClientY) {
+      return;
+    }
 
     this.lastClientX = event.clientX;
     this.lastClientY = event.clientY;
@@ -205,16 +273,49 @@ export class AreaPicker {
     this.recomputeRectFromPointer();
     this.updateDragPreview(true);
     this.syncAutoScrollSchedule();
-  };
+  }
 
-  private handleMouseUp = (event: MouseEvent): void => {
+  private handlePointerUp = (event: PointerEvent): void => {
     if (!this.active || !this.dragging) return;
+    if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
 
+    if (this.dragSource !== 'pointer') {
+      logger.log('pointerup 与当前拖拽来源不匹配，忽略', { dragSource: this.dragSource });
+      return;
+    }
+
+    this.finishDrag(event, 'pointerup');
+    this.markPointerMouseUpPending();
+  };
+
+  private handleMouseUp = (event: MouseEvent): void => {
+    if (!this.active) return;
+
+    // 真实浏览器中 pointerup 后紧跟兼容 mouseup：只拦截，不重复完成框选
+    if (this.pointerMouseUpPending) {
+      if (!this.pathContainsPlugin(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      logger.log('mouseup 与 pointerup 重复，忽略');
+      this.clearPointerMouseUpPending();
+      return;
+    }
+
+    if (!this.dragging) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (this.dragSource !== 'mouse') return;
+    this.finishDrag(event, 'mouseup');
+  };
+
+  private finishDrag(event: MouseEvent | PointerEvent, eventName: 'mouseup' | 'pointerup'): void {
     const rect = this.currentRect;
     const wasValidDrag = this.moved && rect !== null;
-    logger.log('mouseup 结束拖拽', {
+    logger.log(`${eventName} 结束拖拽`, {
       wasValidDrag,
       moved: this.moved,
       rect,
@@ -224,6 +325,7 @@ export class AreaPicker {
     });
     this.stopAutoScroll();
     this.dragging = false;
+    this.dragSource = null;
     this.moved = false;
     this.currentRect = null;
     this.candidates = [];
@@ -244,7 +346,7 @@ export class AreaPicker {
       (element) => !this.options.isElementSelected?.(element),
     );
     const viewportRect = this.toViewportRect(rect);
-    logger.log('mouseup 框选确认', {
+    logger.log(`${eventName} 框选确认`, {
       candidates: candidates.length,
       scope,
       elementCount: elements.length,
@@ -254,6 +356,43 @@ export class AreaPicker {
     });
     // 回调给输入框锚定的矩形换算回当前视口坐标与有效可见范围
     this.options.onSelect(elements, viewportRect);
+  }
+
+  private markPointerMouseUpPending(): void {
+    this.pointerMouseUpPending = true;
+    this.clearPointerMouseUpTimer();
+    // 兼容 mouseup 紧随 pointerup 同步派发，兜底定时器避免禁用元素等没有 mouseup 时残留状态
+    this.pointerMouseUpTimer = setTimeout(() => {
+      this.pointerMouseUpPending = false;
+      this.pointerMouseUpTimer = null;
+    }, 0);
+  }
+
+  private clearPointerMouseUpTimer(): void {
+    if (this.pointerMouseUpTimer !== null) {
+      clearTimeout(this.pointerMouseUpTimer);
+      this.pointerMouseUpTimer = null;
+    }
+  }
+
+  private clearPointerMouseUpPending(): void {
+    this.pointerMouseUpPending = false;
+    this.clearPointerMouseUpTimer();
+  }
+
+  private handlePointerCancel = (event: PointerEvent): void => {
+    if (!this.active) return;
+    if (this.pathContainsPlugin(event)) return;
+    if (!this.dragging || this.dragSource !== 'pointer') return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    logger.log('pointercancel 取消拖拽', {
+      dragging: this.dragging,
+      moved: this.moved,
+      candidates: this.candidates.length,
+    });
+    this.cancelDrag();
   };
 
   private handleClick = (event: MouseEvent): void => {
@@ -288,7 +427,7 @@ export class AreaPicker {
   };
 
   private handleWindowBlur = (): void => {
-    if (!this.dragging) return;
+    if (!this.dragging && !this.pointerMouseUpPending) return;
     logger.log('window blur 取消拖拽');
     this.cancelDrag();
   };
@@ -474,6 +613,8 @@ export class AreaPicker {
     }
     this.stopAutoScroll();
     this.dragging = false;
+    this.dragSource = null;
+    this.clearPointerMouseUpPending();
     this.moved = false;
     this.currentRect = null;
     this.candidates = [];
