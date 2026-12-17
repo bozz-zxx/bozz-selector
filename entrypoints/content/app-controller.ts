@@ -8,6 +8,7 @@ import { buildCopyText, buildPromptText, hasPagePathTag } from '../../core/promp
 import {
   DEFAULT_AREA_SHORTCUT,
   DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
   DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   matchesShortcut,
@@ -107,6 +108,8 @@ export interface AppControllerOptions {
   clearShortcut?: ShortcutConfig;
   /** 保存上一个选中元素截图的快捷键，缺省使用 Alt + Shift + S */
   screenshotShortcut?: ShortcutConfig;
+  /** 呼出/收起输入框面板的快捷键，缺省使用 Alt + Shift + E */
+  panelShortcut?: ShortcutConfig;
   /** 复制模式，缺省使用简洁模式 */
   copyMode?: CopyMode;
   /** 范围选择层级策略，缺省仅包含父元素 */
@@ -189,6 +192,7 @@ export class AppController {
   private areaShortcut: ShortcutConfig;
   private clearShortcut: ShortcutConfig;
   private screenshotShortcut: ShortcutConfig;
+  private panelShortcut: ShortcutConfig;
   private copyMode: CopyMode = DEFAULT_COPY_MODE;
   private areaSelectScope: AreaSelectScope = DEFAULT_AREA_SELECT_SCOPE;
   private readonly picker: PickerLike;
@@ -219,6 +223,10 @@ export class AppController {
     this.screenshotShortcut = normalizeShortcut(
       options.screenshotShortcut ?? DEFAULT_SCREENSHOT_SHORTCUT,
       DEFAULT_SCREENSHOT_SHORTCUT,
+    );
+    this.panelShortcut = normalizeShortcut(
+      options.panelShortcut ?? DEFAULT_PANEL_SHORTCUT,
+      DEFAULT_PANEL_SHORTCUT,
     );
     this.copyMode = normalizeCopyMode(options.copyMode);
     this.areaSelectScope = normalizeAreaSelectScope(
@@ -256,6 +264,7 @@ export class AppController {
       areaShortcut: this.areaShortcut,
       clearShortcut: this.clearShortcut,
       screenshotShortcut: this.screenshotShortcut,
+      panelShortcut: this.panelShortcut,
       copyMode: this.copyMode,
       areaSelectScope: this.areaSelectScope,
       customPicker: Boolean(options.picker),
@@ -328,6 +337,12 @@ export class AppController {
   setScreenshotShortcut(shortcut: ShortcutConfig): void {
     this.screenshotShortcut = normalizeShortcut(shortcut, DEFAULT_SCREENSHOT_SHORTCUT);
     logger.log('setScreenshotShortcut', { screenshotShortcut: this.screenshotShortcut });
+  }
+
+  /** 更新呼出/收起输入框面板快捷键配置 */
+  setPanelShortcut(shortcut: ShortcutConfig): void {
+    this.panelShortcut = normalizeShortcut(shortcut, DEFAULT_PANEL_SHORTCUT);
+    logger.log('setPanelShortcut', { panelShortcut: this.panelShortcut });
   }
 
   /** 更新复制模式；设置页保存后由 content script 通过 storage 变化调用 */
@@ -480,6 +495,31 @@ export class AppController {
   toggle(): void {
     logger.log('toggle', { mode: this.modeValue });
     this.setMode(this.modeValue === 'hidden' ? 'editing' : 'hidden');
+  }
+
+  /**
+   * 呼出/收起输入框面板快捷键：
+   * 输入框隐藏时显示并聚焦（进入普通编辑态，不进入选择模式）；
+   * 输入框已显示时收起，若处于选择/范围选择态则同时退出。
+   */
+  togglePanel(): void {
+    logger.log('togglePanel', {
+      mode: this.modeValue,
+      editorVisible: this.editorVisibleValue,
+    });
+    if (this.editorVisibleValue) {
+      this.close();
+      return;
+    }
+    if (this.modeValue === 'editing') {
+      // 理论上 editing 模式输入框必可见；这里兜底恢复可见并聚焦
+      this.editorVisibleValue = true;
+      this.emit();
+      this.focusEditorSoon();
+      return;
+    }
+    // hidden / selecting / area-selecting 且输入框隐藏：切到普通编辑态并显示
+    this.setMode('editing');
   }
 
   togglePicking(): void {
@@ -1603,6 +1643,17 @@ export class AppController {
       });
       this.consumeShortcutEvent(event);
       this.clear();
+      return;
+    }
+
+    if (matchesShortcut(event, this.panelShortcut)) {
+      logger.log('快捷键命中：呼出/收起输入框面板', {
+        code: event.code,
+        mode: this.modeValue,
+        editorVisible: this.editorVisibleValue,
+      });
+      this.consumeShortcutEvent(event);
+      this.togglePanel();
     }
   };
 

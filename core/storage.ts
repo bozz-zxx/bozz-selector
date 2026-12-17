@@ -25,6 +25,8 @@ export const STORAGE_KEYS = {
   clearShortcut: 'vpb:shortcut:clear:v1',
   // v1：全局的保存元素截图快捷键配置
   screenshotShortcut: 'vpb:shortcut:screenshot:v1',
+  // v1：全局的呼出/收起输入框面板快捷键配置
+  panelShortcut: 'vpb:shortcut:panel:v1',
   // v1：全局复制模式（内部值保留 normal / compact，normal 对外展示为「详细模式」）
   copyMode: 'vpb:copy-mode:v1',
   // v1：全局范围选择模式（拖拽框选）层级策略
@@ -225,6 +227,16 @@ export async function loadScreenshotShortcutConfig(): Promise<ShortcutConfig | n
 /** 保存保存元素截图快捷键配置 */
 export async function saveScreenshotShortcutConfig(config: ShortcutConfig): Promise<boolean> {
   return saveShortcutByKey(STORAGE_KEYS.screenshotShortcut, config);
+}
+
+/** 读取呼出/收起输入框面板快捷键配置；缺失或非法时返回 null */
+export async function loadPanelShortcutConfig(): Promise<ShortcutConfig | null> {
+  return loadShortcutByKey(STORAGE_KEYS.panelShortcut);
+}
+
+/** 保存呼出/收起输入框面板快捷键配置 */
+export async function savePanelShortcutConfig(config: ShortcutConfig): Promise<boolean> {
+  return saveShortcutByKey(STORAGE_KEYS.panelShortcut, config);
 }
 
 /** 读取复制模式；缺失或非法时回退默认的简洁模式，已保存的 normal 保持不变 */

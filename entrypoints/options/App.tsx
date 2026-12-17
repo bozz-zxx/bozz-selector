@@ -11,6 +11,7 @@ import { DEFAULT_COPY_MODE } from '../../core/copy-mode';
 import {
   DEFAULT_AREA_SHORTCUT,
   DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
   DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   formatShortcut,
@@ -29,12 +30,14 @@ import {
   loadAreaShortcutConfig,
   loadClearShortcutConfig,
   loadCopyMode,
+  loadPanelShortcutConfig,
   loadScreenshotShortcutConfig,
   loadShortcutConfig,
   saveAreaSelectScope,
   saveAreaShortcutConfig,
   saveClearShortcutConfig,
   saveCopyMode,
+  savePanelShortcutConfig,
   saveScreenshotShortcutConfig,
   saveShortcutConfig,
 } from '../../core/storage';
@@ -95,7 +98,7 @@ const AREA_SCOPE_OPTIONS: Array<{
 
 const CARD_SHADOW = 'shadow-[0_1px_4px_rgba(15,20,25,0.04)]';
 
-type ShortcutAction = 'pick' | 'area' | 'clear' | 'screenshot';
+type ShortcutAction = 'pick' | 'area' | 'clear' | 'screenshot' | 'panel';
 
 type OptionsTabId = 'shortcuts' | 'modes';
 
@@ -136,6 +139,13 @@ const SHORTCUT_ITEMS: ShortcutItem[] = [
     description: '对最近一次选中的页面元素截图，并把缩略图添加到输入框。',
     defaultValue: DEFAULT_SCREENSHOT_SHORTCUT,
   },
+  {
+    id: 'panel',
+    title: '呼出/收起输入框面板',
+    description:
+      '输入框隐藏时按下会显示并聚焦输入框（进入普通编辑态，不进入选择模式）；输入框已显示时按下则收起面板，处于选择或范围选择态时同时退出。',
+    defaultValue: DEFAULT_PANEL_SHORTCUT,
+  },
 ];
 
 const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutConfig> = {
@@ -143,6 +153,7 @@ const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutConfig> = {
   area: DEFAULT_AREA_SHORTCUT,
   clear: DEFAULT_CLEAR_SHORTCUT,
   screenshot: DEFAULT_SCREENSHOT_SHORTCUT,
+  panel: DEFAULT_PANEL_SHORTCUT,
 };
 
 const SHORTCUT_LOADERS: Record<ShortcutAction, () => Promise<ShortcutConfig | null>> = {
@@ -150,6 +161,7 @@ const SHORTCUT_LOADERS: Record<ShortcutAction, () => Promise<ShortcutConfig | nu
   area: loadAreaShortcutConfig,
   clear: loadClearShortcutConfig,
   screenshot: loadScreenshotShortcutConfig,
+  panel: loadPanelShortcutConfig,
 };
 
 const SHORTCUT_SAVERS: Record<ShortcutAction, (config: ShortcutConfig) => Promise<boolean>> = {
@@ -157,6 +169,7 @@ const SHORTCUT_SAVERS: Record<ShortcutAction, (config: ShortcutConfig) => Promis
   area: saveAreaShortcutConfig,
   clear: saveClearShortcutConfig,
   screenshot: saveScreenshotShortcutConfig,
+  panel: savePanelShortcutConfig,
 };
 
 interface Feedback {
@@ -188,6 +201,7 @@ export function App() {
     area: { ...DEFAULT_AREA_SHORTCUT },
     clear: { ...DEFAULT_CLEAR_SHORTCUT },
     screenshot: { ...DEFAULT_SCREENSHOT_SHORTCUT },
+    panel: { ...DEFAULT_PANEL_SHORTCUT },
   }));
   const [loaded, setLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<OptionsTabId>('shortcuts');
@@ -225,6 +239,7 @@ export function App() {
         storedArea,
         storedClear,
         storedScreenshot,
+        storedPanel,
         storedCopyMode,
         storedAreaScope,
       ] = await Promise.all([
@@ -232,6 +247,7 @@ export function App() {
         SHORTCUT_LOADERS.area(),
         SHORTCUT_LOADERS.clear(),
         SHORTCUT_LOADERS.screenshot(),
+        SHORTCUT_LOADERS.panel(),
         loadCopyMode(),
         loadAreaSelectScope(),
       ]);
@@ -245,6 +261,7 @@ export function App() {
         area: storedArea ?? DEFAULT_AREA_SHORTCUT,
         clear: storedClear ?? DEFAULT_CLEAR_SHORTCUT,
         screenshot: storedScreenshot ?? DEFAULT_SCREENSHOT_SHORTCUT,
+        panel: storedPanel ?? DEFAULT_PANEL_SHORTCUT,
         copyMode: storedCopyMode,
         areaSelectScope: normalizedScope,
         usedDefaults: {
@@ -252,6 +269,7 @@ export function App() {
           area: !storedArea,
           clear: !storedClear,
           screenshot: !storedScreenshot,
+          panel: !storedPanel,
         },
       });
       setSaved({
@@ -259,6 +277,7 @@ export function App() {
         area: storedArea ?? { ...DEFAULT_AREA_SHORTCUT },
         clear: storedClear ?? { ...DEFAULT_CLEAR_SHORTCUT },
         screenshot: storedScreenshot ?? { ...DEFAULT_SCREENSHOT_SHORTCUT },
+        panel: storedPanel ?? { ...DEFAULT_PANEL_SHORTCUT },
       });
       setCopyMode(storedCopyMode);
       setAreaScope(normalizedScope);
@@ -653,7 +672,7 @@ export function App() {
             </span>
           </div>
           <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#536471]">
-            可分别为「选择页面元素」「范围选择（拖拽框选）」「清空输入框」「保存上一个选中元素截图」录制快捷键，保存后在任意网页立即生效。
+            可分别为「选择页面元素」「范围选择（拖拽框选）」「清空输入框」「保存上一个选中元素截图」「呼出/收起输入框面板」录制快捷键，保存后在任意网页立即生效。
           </p>
 
           <div className="vpb-shortcut-grid mt-4" data-shortcut-grid="">
@@ -778,13 +797,14 @@ export function App() {
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
               <li>按下元素选择快捷键直接进入选择模式，点击页面元素后在下方展开输入框。</li>
               <li>按下范围选择快捷键后按住鼠标左键拖拽框选元素；再次按下或按 Esc 退出。</li>
+              <li>按下呼出/收起输入框面板快捷键可直接显示并聚焦输入框，再次按下收起（选择态同时退出）。</li>
               <li>输入框按 Enter 直接复制并关闭（Shift + Enter 换行）；普通编辑态按 Esc 关闭。</li>
             </ul>
           </div>
           <div className="border-t border-[#eff3f4] p-4 md:border-t-0">
             <h2 className="text-[13px] font-semibold text-[#0f1419]">限制与建议</h2>
             <ul className="mt-2 list-disc space-y-1.5 pl-4">
-              <li>至少包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，四个功能不能重复。</li>
+              <li>至少包含 Ctrl、Alt 或 Cmd 之一，支持字母、数字与 F1–F12，五个功能不能重复。</li>
               <li>浏览器内部页面、扩展商店、PDF 页面及内嵌 iframe 中无法触发。</li>
               <li>Windows 上 Alt + Shift 可能与输入法切换冲突，建议改用 Alt + Q / Alt + 1 等组合。</li>
             </ul>

@@ -7,6 +7,7 @@ import { normalizeCopyMode } from '../../core/copy-mode';
 import {
   DEFAULT_AREA_SHORTCUT,
   DEFAULT_CLEAR_SHORTCUT,
+  DEFAULT_PANEL_SHORTCUT,
   DEFAULT_SCREENSHOT_SHORTCUT,
   DEFAULT_SHORTCUT,
   normalizeShortcut,
@@ -16,6 +17,7 @@ import {
   loadAreaShortcutConfig,
   loadClearShortcutConfig,
   loadCopyMode,
+  loadPanelShortcutConfig,
   loadScreenshotShortcutConfig,
   loadShortcutConfig,
   STORAGE_KEYS,
@@ -40,6 +42,7 @@ export default defineContentScript({
       areaShortcutConfig,
       clearShortcutConfig,
       screenshotShortcutConfig,
+      panelShortcutConfig,
       copyMode,
       areaSelectScope,
     ] = await Promise.all([
@@ -47,6 +50,7 @@ export default defineContentScript({
       loadAreaShortcutConfig(),
       loadClearShortcutConfig(),
       loadScreenshotShortcutConfig(),
+      loadPanelShortcutConfig(),
       loadCopyMode(),
       loadAreaSelectScope(),
     ]);
@@ -55,6 +59,7 @@ export default defineContentScript({
       areaShortcut: areaShortcutConfig ?? DEFAULT_AREA_SHORTCUT,
       clearShortcut: clearShortcutConfig ?? DEFAULT_CLEAR_SHORTCUT,
       screenshotShortcut: screenshotShortcutConfig ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      panelShortcut: panelShortcutConfig ?? DEFAULT_PANEL_SHORTCUT,
       copyMode,
       areaSelectScope,
     });
@@ -63,6 +68,7 @@ export default defineContentScript({
       areaShortcut: areaShortcutConfig ?? DEFAULT_AREA_SHORTCUT,
       clearShortcut: clearShortcutConfig ?? DEFAULT_CLEAR_SHORTCUT,
       screenshotShortcut: screenshotShortcutConfig ?? DEFAULT_SCREENSHOT_SHORTCUT,
+      panelShortcut: panelShortcutConfig ?? DEFAULT_PANEL_SHORTCUT,
       copyMode,
       areaSelectScope,
     });
@@ -94,6 +100,12 @@ export default defineContentScript({
       if (screenshotShortcutChange) {
         controller.setScreenshotShortcut(
           normalizeShortcut(screenshotShortcutChange.newValue, DEFAULT_SCREENSHOT_SHORTCUT),
+        );
+      }
+      const panelShortcutChange = changes[STORAGE_KEYS.panelShortcut];
+      if (panelShortcutChange) {
+        controller.setPanelShortcut(
+          normalizeShortcut(panelShortcutChange.newValue, DEFAULT_PANEL_SHORTCUT),
         );
       }
       const copyModeChange = changes[STORAGE_KEYS.copyMode];
