@@ -47,6 +47,7 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 - 插入逻辑在 `AppController.insertSnapshot`：始终追加到文档末尾，插入 `[elementBlock, 零宽空格文本节点]`，再执行 `setTextSelection(appendAt + 2)`。标签和零宽空格各占 1 个位置，改节点结构时必须同步这段偏移计算。
 - 零宽空格（`ZERO_WIDTH_SPACE`，`core/constants.ts`）是中文输入法的组合锚点；导出、复制和字数统计都会过滤它。
 - 标签上显示的编号不是存储数据，而是 `style.css` 里的 CSS counter（`.vpb-element-tag`）按文档顺序生成；删除标签后自动重排。导出时 `buildPromptText` 再按文档顺序重新编号（`【元素 N】`）。
+- 标签删除：`ElementTag` / `PagePathTagView` / `ScreenshotThumb` 的叉号统一调用 `editor/delete-tag.ts` 的 `deleteInlineTagNode`，先校验 `getPos()` 与当前位置节点类型，再派发带 `TAG_DELETE_META`（`core/constants.ts`）标记的删除事务；`ImeAnchor` 的防覆盖卫士识别该标记后放行，即使处于中文输入法组合期或 `compositionend` 后 120ms 保护窗口内也不会把被删标签恢复回来。删除事务触发 `onUpdate`，由 controller 的 `syncSelectedBlocks` 同步已选元素蒙版与编号。
 - 导出与复制：`core/prompt-builder.ts` 的 `buildPromptText` 按显示顺序遍历顶层 block 的行内内容，混排文字与元素块；`buildCopyText` 在开头加 `页面路径: <pathname+search>`；超过 `MAX_PROMPT_LENGTH`（60000）截断。
 - 持久化和复制都以 `editor.getJSON()` 为准。`ElementBlock` 的 `renderHTML` 只输出占位 `span[data-element-block]`，`parseHTML` 不恢复 snapshot，因此 `editor.getHTML()` 不能还原元素数据。
 
@@ -95,5 +96,5 @@ Visual Prompt Builder 是一个 Manifest V3 浏览器扩展（Chrome / Edge）�
 ## 测试约定
 
 - Vitest 配置在 `vitest.config.ts`：`environment: 'happy-dom'`，只收集 `tests/**/*.test.ts`，没有 setup 文件；测试通过相对路径直接导入源码。
-- `tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移、聚焦时序以及 DOM 移除已选元素后的选中映射/蒙版清理；`tests/selected-overlay.test.ts` 覆盖蒙版动态刷新（DOM/属性变化、移动/改尺寸/隐藏/移出视口/移除、可见性与 bfcache 恢复、监听与观察器清理、缺少 ResizeObserver 降级）；`tests/shortcut.test.ts` 覆盖快捷键匹配、校验、录制提取、格式化与保留组合；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
+- `tests/ime-anchor.test.ts` 覆盖输入法防覆盖卫与锚点不变量（含带 `TAG_DELETE_META` 的删除事务放行）；`tests/tag-delete.test.ts` 通过真实 Tiptap/React NodeView 点击三个标签的叉号，验证普通状态、组合期与 120ms 保护窗口内均可删除并触发更新；`tests/app-controller.test.ts` 用 picker stub 和基于 `@tiptap/pm/model` 的轻量 editor stub 验证状态机、快捷键、插入位置偏移、聚焦时序以及 DOM 移除已选元素后的选中映射/蒙版清理；`tests/selected-overlay.test.ts` 覆盖蒙版动态刷新（DOM/属性变化、移动/改尺寸/隐藏/移出视口/移除、可见性与 bfcache 恢复、监听与观察器清理、缺少 ResizeObserver 降级）；`tests/shortcut.test.ts` 覆盖快捷键匹配、校验、录制提取、格式化与保留组合；`tests/element-picker.test.ts` 通过 spy `document.addEventListener` 验证监听成对增删；`tests/storage.test.ts` 用 `vi.mock('wxt/browser')` 隔离存储 API。
 - happy-dom 没有真实布局，`getBoundingClientRect` 等需要按用例手动 stub。新增测试放在 `tests/` 下并以 `.test.ts` 结尾。

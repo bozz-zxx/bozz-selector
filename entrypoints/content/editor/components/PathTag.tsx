@@ -1,5 +1,6 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { formatPagePathLabel } from '../../../../core/page-path';
+import { deleteInlineTagNode } from '../delete-tag';
 
 /** 页面路径图标：与元素标签的编号/标签名区分，保持黑白极简风格 */
 export function PagePathIcon({ size = 11 }: { size?: number }) {
@@ -26,7 +27,7 @@ export function PagePathIcon({ size = 11 }: { size?: number }) {
  * 页面路径标签：行内原子节点，可删除、可与其他文字/元素标签混排。
  * 不占用元素标签的 CSS counter 编号，避免与导出中的「【元素 N】」错位。
  */
-export function PagePathTagView({ node, deleteNode, selected }: NodeViewProps) {
+export function PagePathTagView({ editor, node, getPos, selected }: NodeViewProps) {
   const path = typeof node.attrs.path === 'string' ? node.attrs.path : '';
   const label = formatPagePathLabel(path);
 
@@ -56,7 +57,7 @@ export function PagePathTagView({ node, deleteNode, selected }: NodeViewProps) {
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          deleteNode();
+          deleteInlineTagNode(editor, getPos, node);
         }}
         className="absolute -right-1.5 -top-1.5 z-10 flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[#cfd9de] bg-white text-[9px] leading-none text-[#536471] shadow-sm transition-colors hover:border-[#0f1419] hover:bg-[#0f1419] hover:text-white"
       >

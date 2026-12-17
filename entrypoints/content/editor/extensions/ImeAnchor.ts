@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
-import { ZERO_WIDTH_SPACE } from '../../../../core/constants';
+import { TAG_DELETE_META, ZERO_WIDTH_SPACE } from '../../../../core/constants';
 import { createLogger } from '../../../../core/logger';
 
 export const IME_ANCHOR_PLUGIN_KEY = new PluginKey('imeAnchor');
@@ -85,7 +85,8 @@ function collectInlineTags(doc: ProseMirrorNode): ElementBlockRecord[] {
  *    当变更前选区为折叠选区（用户只是在输入中文，并未框选标签），且事务处于 IME 组合期
  *    （含 compositionend 后的短时 DOM flush 窗口）时，若文档中原有的行内标签（元素标签或
  *    页面路径标签）被意外删减，自动在同一事务链中无损恢复被吞掉的标签，并保留新上屏的中文在其后。
- *    不影响用户点击叉号删除、普通退格删除、全选覆盖或清空文档。
+ *    用户主动点击标签叉号的删除事务带有 TAG_DELETE_META 标记，会明确放行；
+ *    不影响普通退格删除、全选覆盖或清空文档。
  *
  * 2. 锚点不变量：
  *    每次文档变更后检查所有行内标签，确保每个标签后面都紧跟一个文本节点
@@ -173,11 +174,17 @@ export function createImeAnchorPlugin(): Plugin {
             tr.getMeta('composition') !== undefined ||
             tr.getMeta('uiEvent') === 'input' && composingActive,
         );
+      // 用户点击标签叉号产生的删除事务带显式标记：即使正处于输入法组合期或
+      // compositionend 后的 120ms 保护窗口内，也必须放行，不能被防覆盖卫士恢复。
+      const hasExplicitTagDelete = transactions.some(
+        (tr) => tr.docChanged && tr.getMeta(TAG_DELETE_META) === true,
+      );
       const txMeta = transactions.map((tr) => ({
         docChanged: tr.docChanged,
         steps: tr.steps.length,
         compositionMeta: tr.getMeta('composition') ?? null,
         uiEvent: tr.getMeta('uiEvent') ?? null,
+        tagDeleteMeta: tr.getMeta(TAG_DELETE_META) ?? null,
       }));
       logger.log('appendTransaction', {
         txCount: transactions.length,
@@ -187,6 +194,7 @@ export function createImeAnchorPlugin(): Plugin {
         withinPostCompositionGuard:
           lastCompositionEndAt > 0 && Date.now() - lastCompositionEndAt <= POST_COMPOSITION_GUARD_MS,
         isCompositionTx,
+        hasExplicitTagDelete,
         oldSelection: selectionSummary(oldState.selection),
         newSelection: selectionSummary(newState.selection),
         oldSelectionEmpty: oldState.selection.empty,
@@ -198,8 +206,9 @@ export function createImeAnchorPlugin(): Plugin {
       let tr = newState.tr;
       let modified = false;
 
-      // 防护 1：折叠选区下的 IME 组合事务意外删减了行内标签时，立即无损恢复
-      if (isCompositionTx && oldState.selection.empty) {
+      // 防护 1：折叠选区下的 IME 组合事务意外删减了行内标签时，立即无损恢复；
+      // 显式点击叉号删除标签的事务不在此列
+      if (isCompositionTx && oldState.selection.empty && !hasExplicitTagDelete) {
         const oldBlocks = collectInlineTags(oldState.doc);
         if (oldBlocks.length > 0) {
           const newKeys = new Set(collectInlineTags(newState.doc).map((b) => b.key));

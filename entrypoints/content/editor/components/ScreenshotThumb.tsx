@@ -1,5 +1,6 @@
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import type { ScreenshotSnapshot } from '../../../../core/types';
+import { deleteInlineTagNode } from '../delete-tag';
 
 const DISPLAY_MAX_WIDTH = 180;
 const DISPLAY_MAX_HEIGHT = 112;
@@ -21,7 +22,7 @@ export function getScreenshotDisplaySize(
  * 输入框中的元素截图缩略图：可删除，可与其他元素标签/文字混排共存。
  * 不参与元素编号 counter，避免与导出「【元素 N】」错位。
  */
-export function ScreenshotThumb({ node, deleteNode, selected }: NodeViewProps) {
+export function ScreenshotThumb({ editor, node, getPos, selected }: NodeViewProps) {
   const screenshot = node.attrs.screenshot as ScreenshotSnapshot | null;
   const blockId = (node.attrs.blockId as string | null) ?? screenshot?.id ?? '';
   const tagName = screenshot?.tagName || '元素';
@@ -73,7 +74,7 @@ export function ScreenshotThumb({ node, deleteNode, selected }: NodeViewProps) {
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          deleteNode();
+          deleteInlineTagNode(editor, getPos, node);
         }}
         className="absolute -right-1.5 -top-1.5 z-10 flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-full border border-[#cfd9de] bg-white text-[9px] leading-none text-[#536471] shadow-sm transition-colors hover:border-[#0f1419] hover:bg-[#0f1419] hover:text-white"
       >

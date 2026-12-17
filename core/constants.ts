@@ -70,6 +70,12 @@ export const WINDOW_SAVE_DEBOUNCE_MS = 300;
 export const ZERO_WIDTH_SPACE = '​';
 
 /**
+ * 标签删除事务的 meta 键：用户主动点击元素标签、页面路径标签或截图缩略图上的叉号时写入，
+ * ImeAnchor 的输入法防覆盖卫士识别到该标记后放行删除，不再把被删标签恢复回来。
+ */
+export const TAG_DELETE_META = 'vpbTagDelete';
+
+/**
  * 选完元素后守护原生光标的时间窗口（ms）。
  * 输入框从隐藏变为可见并被程序化聚焦时，Chrome 可能把 contenteditable 的
  * 原生光标重置到段落开头；窗口内监听到该重置就把光标恢复到最后一个标签之后。
