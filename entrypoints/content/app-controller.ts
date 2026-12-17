@@ -940,21 +940,27 @@ export class AppController {
       mode: this.modeValue,
       editorVisible: this.editorVisibleValue,
     });
+    // 标签后紧跟一个文本节点：
+    // - 零宽空格是输入法组合锚点，缺失会导致组合范围被折叠、上屏文本追加在拼音后；
+    // - 元素标签额外追加一个普通 ASCII 空格，避免光标紧贴标签边界触发选区/输入法异常；
+    // - 页面路径标签与截图标签保持仅零宽空格。
+    const trailingText =
+      node.type === 'elementBlock' ? `${ZERO_WIDTH_SPACE} ` : ZERO_WIDTH_SPACE;
+    // 行内原子标签占 1 个位置，文本节点占 trailingText.length 个位置；
+    // 把光标放到文本节点右侧（元素标签即空格之后），选完可直接继续输入。
+    const selectionPosition = appendAt + 1 + trailingText.length;
     editor
       .chain()
-      // 标签后紧跟一个零宽空格文本节点：输入法组合需要文本节点作为锚点，
-      // 否则组合范围会被折叠，上屏文本追加在拼音后造成重复输入。
       .insertContentAt(
         appendAt,
-        [node, { type: 'text', text: ZERO_WIDTH_SPACE }],
+        [node, { type: 'text', text: trailingText }],
         { updateSelection: false },
       )
-      // 标签和零宽空格各占 1 个位置，把光标放到零宽空格右侧
-      .setTextSelection(appendAt + 2)
+      .setTextSelection(selectionPosition)
       .run();
     logger.log('appendInlineTagAtEnd 插入完成', {
       nodeType: node.type,
-      expectedSelectionFrom: appendAt + 2,
+      expectedSelectionFrom: selectionPosition,
       docSizeAfter: editor.state.doc.content.size,
       selectionAfter: {
         from: editor.state.selection.from,

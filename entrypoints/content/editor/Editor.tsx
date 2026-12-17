@@ -522,7 +522,7 @@ export function EditorWindow({
             onClick={() => void handleCopy()}
             title="复制提示词（Enter 复制并关闭）"
             aria-label="复制提示词"
-            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0f1419] text-white shadow-xs transition-colors hover:bg-[#272c30] active:bg-[#3e4144]"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-[#0f1419] text-white shadow-xs transition-colors hover:bg-[#272c30] active:bg-[#3e4144]"
           >
             <CopyIcon />
           </button>

@@ -762,7 +762,7 @@ describe('AppController 快捷键', () => {
 });
 
 describe('AppController 元素插入与聚焦', () => {
-  it('insertSnapshot 始终追加到文档末尾，标签后带输入法锚点并移动光标', () => {
+  it('insertSnapshot 始终追加到文档末尾，标签后带输入法锚点与自动空格并移动光标', () => {
     const controller = new AppController({ picker: createPickerStub() });
     const { editor, calls } = createEditorStub();
     try {
@@ -778,14 +778,14 @@ describe('AppController 元素插入与聚焦', () => {
           expectedEnd,
           [
             { type: 'elementBlock', attrs: { blockId: 'snap-1', snapshot } },
-            { type: 'text', text: '​' },
+            { type: 'text', text: `${ZERO_WIDTH_SPACE} ` },
           ],
           { updateSelection: false },
         ],
       });
       expect(calls[1]).toMatchObject({
         type: 'setTextSelection',
-        args: [expectedEnd + 2],
+        args: [expectedEnd + 3],
       });
     } finally {
       controller.destroy();
@@ -1038,6 +1038,42 @@ describe('AppController 复制与扩展指令', () => {
       expect(toastListener).toHaveBeenCalledWith(
         expect.objectContaining({ tone: 'success' }),
       );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('元素标签后的自动空格与零宽空格不会进入复制内容或产生多余空行', () => {
+    const snapshot = createSnapshot();
+    const { editor } = createEditorStub({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'elementBlock', attrs: { blockId: snapshot.id, snapshot } },
+            { type: 'text', text: `${ZERO_WIDTH_SPACE} 把按钮 改成红色` },
+          ],
+        },
+      ],
+    });
+    const controller = new AppController({
+      picker: createPickerStub(),
+      getPagePath: () => '/orders',
+    });
+    try {
+      controller.attachEditor(editor);
+      controller.open();
+      const prepared = controller.prepareCopy();
+      expect(prepared.ok).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.promptText).toBe(
+        '【元素 1】标签：button 文本：登录\nHTML：<button>登录</button>\n把按钮 改成红色',
+      );
+      expect(prepared.copyText).toBe(`页面路径: /orders\n${prepared.promptText}`);
+      expect(prepared.copyText).not.toContain(ZERO_WIDTH_SPACE);
+      expect(prepared.copyText.split('\n')).toHaveLength(4);
+      expect(prepared.copyText).not.toContain('  ');
     } finally {
       controller.destroy();
     }
@@ -2199,6 +2235,28 @@ describe('AppController 范围选择模式', () => {
 
       const inserts = calls.filter((call) => call.type === 'insertContentAt');
       expect(inserts).toHaveLength(2);
+      const expectedEnd = TextSelection.atEnd(editor.state.doc).from;
+      for (const insert of inserts) {
+        expect(insert).toMatchObject({
+          type: 'insertContentAt',
+          args: [
+            expectedEnd,
+            [
+              expect.objectContaining({ type: 'elementBlock' }),
+              { type: 'text', text: `${ZERO_WIDTH_SPACE} ` },
+            ],
+            { updateSelection: false },
+          ],
+        });
+      }
+      const selections = calls.filter((call) => call.type === 'setTextSelection');
+      expect(selections).toHaveLength(2);
+      for (const selection of selections) {
+        expect(selection).toMatchObject({
+          type: 'setTextSelection',
+          args: [expectedEnd + 3],
+        });
+      }
       expect(controller.isElementSelected(cardA)).toBe(true);
       expect(controller.isElementSelected(cardB)).toBe(true);
       expect(controller.editorVisible).toBe(true);

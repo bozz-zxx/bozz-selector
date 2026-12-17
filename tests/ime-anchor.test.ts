@@ -134,6 +134,15 @@ describe('ImeAnchor 锚点不变量与 IME 防覆盖卫士', () => {
     expect(text.includes(ZERO_WIDTH_SPACE)).toBe(false);
   });
 
+  it('元素标签后为「零宽空格 + 自动空格」时视为已有文本锚点，继续输入不会重插锚点', () => {
+    const div1 = schema.node('elementBlock', { blockId: 'div-1' });
+    const state = createState([div1, schema.text(`${ZERO_WIDTH_SPACE} `)]);
+
+    const next = state.apply(state.tr.insertText('改一下', nextEndPos(state)));
+    expect(getElementBlockIds(next.doc)).toEqual(['div-1']);
+    expect(next.doc.child(0).child(1).text).toBe(`${ZERO_WIDTH_SPACE} 改一下`);
+  });
+
   it('非组合期主动删除元素标签（如点击 × 或 Backspace）正常放行，不被误拦', () => {
     const div1 = schema.node('elementBlock', { blockId: 'div-1' });
     const state = createState([div1, schema.text(ZERO_WIDTH_SPACE)]);
