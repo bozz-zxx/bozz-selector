@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyImageToClipboard, dataUrlToBlob } from '../core/clipboard';
 import { SCREENSHOT_PADDING_PX } from '../core/constants';
 import { buildPromptText, countTextCharacters } from '../core/prompt-builder';
 import {
@@ -155,5 +156,162 @@ describe('截图节点不进入复制文本', () => {
 
     expect(buildPromptText(doc, 'compact')).toBe('参考  改成蓝色');
     expect(countTextCharacters(doc)).toBe('参考改成蓝色'.length);
+  });
+});
+
+describe('copyImageToClipboard', () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const originalClipboardItem = (globalThis as { ClipboardItem?: unknown }).ClipboardItem;
+  const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+
+  afterEach(() => {
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+    if (originalClipboardItem !== undefined) {
+      (globalThis as { ClipboardItem?: unknown }).ClipboardItem = originalClipboardItem;
+    } else {
+      Reflect.deleteProperty(globalThis, 'ClipboardItem');
+    }
+    if (originalExecCommand) {
+      Object.defineProperty(document, 'execCommand', originalExecCommand);
+    } else {
+      Reflect.deleteProperty(document, 'execCommand');
+    }
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+  });
+
+  function stubClipboard(writeImpl: (items: unknown[]) => Promise<void> = async () => {}) {
+    const write = vi.fn(writeImpl);
+    class FakeClipboardItem {
+      constructor(public readonly items: Record<string, Blob>) {}
+    }
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { write },
+    });
+    (globalThis as { ClipboardItem?: unknown }).ClipboardItem = FakeClipboardItem;
+    return { write, FakeClipboardItem };
+  }
+
+  function stubExecCommand(result: boolean) {
+    const execCommand = vi.fn(() => result);
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommand,
+    });
+    return execCommand;
+  }
+
+  function autoLoadCreatedImages(succeed = true) {
+    const realCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string, options?: ElementCreationOptions) => {
+      const element = realCreateElement(tagName, options);
+      if (tagName.toLowerCase() === 'img') {
+        const img = element as HTMLImageElement;
+        queueMicrotask(() => {
+          if (succeed) {
+            Object.defineProperty(img, 'complete', { configurable: true, value: true });
+            Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 120 });
+            img.onload?.(new Event('load'));
+          } else {
+            img.onerror?.(new Event('error'));
+          }
+        });
+      }
+      return element;
+    });
+  }
+
+  it('直接把 image/png Blob 写入 ClipboardItem', async () => {
+    const { write, FakeClipboardItem } = stubClipboard();
+    const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+
+    await expect(copyImageToClipboard({ blob: pngBlob })).resolves.toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    const items = write.mock.calls[0]?.[0] as Array<InstanceType<typeof FakeClipboardItem>>;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.items['image/png']).toBe(pngBlob);
+  });
+
+  it('传入 PNG dataUrl 时解码为 image/png Blob 并写入剪贴板', async () => {
+    const { write, FakeClipboardItem } = stubClipboard();
+    const pngDataUrl = 'data:image/png;base64,iVBORw0KGgo=';
+
+    await expect(copyImageToClipboard({ dataUrl: pngDataUrl })).resolves.toBe(true);
+    expect(write).toHaveBeenCalledTimes(1);
+    const items = write.mock.calls[0]?.[0] as Array<InstanceType<typeof FakeClipboardItem>>;
+    const writtenBlob = items[0]?.items['image/png'];
+    expect(writtenBlob).toBeInstanceOf(Blob);
+    expect(writtenBlob?.type).toBe('image/png');
+    expect(writtenBlob?.size).toBeGreaterThan(0);
+  });
+
+  it('Clipboard API 不可用（如局域网 HTTP）时回退 execCommand 复制图片并恢复原选区', async () => {
+    Reflect.deleteProperty(globalThis, 'ClipboardItem');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    autoLoadCreatedImages(true);
+
+    document.body.innerHTML = '<p id="editor">原有文本</p>';
+    const textNode = document.getElementById('editor')!.firstChild!;
+    const selection = window.getSelection()!;
+    const originalRange = document.createRange();
+    originalRange.setStart(textNode, 0);
+    originalRange.setEnd(textNode, 2);
+    selection.removeAllRanges();
+    selection.addRange(originalRange);
+
+    const execCommand = stubExecCommand(true);
+    let selectedTagInCopy = '';
+    execCommand.mockImplementation(() => {
+      const node = window.getSelection()?.getRangeAt(0)?.cloneContents().firstChild as Element | null;
+      selectedTagInCopy = node?.tagName?.toLowerCase() ?? '';
+      return true;
+    });
+
+    await expect(copyImageToClipboard({ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })).resolves.toBe(true);
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(selectedTagInCopy).toBe('img');
+    expect(document.querySelector('[data-vpb-copy-image-fallback]')).toBeNull();
+    expect(selection.rangeCount).toBe(1);
+    expect(selection.getRangeAt(0).toString()).toBe('原有');
+  });
+
+  it('Clipboard API 抛错时回退 execCommand 复制图片', async () => {
+    stubClipboard(async () => {
+      throw new Error('NotAllowedError');
+    });
+    autoLoadCreatedImages(true);
+    const execCommand = stubExecCommand(true);
+
+    const pngBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    await expect(copyImageToClipboard({ blob: pngBlob })).resolves.toBe(true);
+    expect(execCommand).toHaveBeenCalledWith('copy');
+    expect(document.querySelector('[data-vpb-copy-image-fallback]')).toBeNull();
+  });
+
+  it('Clipboard API 与 execCommand 均失败时返回 false', async () => {
+    stubClipboard(async () => {
+      throw new Error('NotAllowedError');
+    });
+    autoLoadCreatedImages(true);
+    stubExecCommand(false);
+    const pngBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    await expect(copyImageToClipboard({ blob: pngBlob })).resolves.toBe(false);
+
+    Reflect.deleteProperty(globalThis, 'ClipboardItem');
+    Reflect.deleteProperty(document, 'execCommand');
+    await expect(copyImageToClipboard({ blob: pngBlob })).resolves.toBe(false);
+  });
+
+  it('dataUrlToBlob 正确解码 base64 与非法输入', () => {
+    const blob = dataUrlToBlob('data:image/png;base64,AQID');
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob?.type).toBe('image/png');
+    expect(blob?.size).toBe(3);
+    expect(dataUrlToBlob('invalid-data-url')).toBeNull();
   });
 });

@@ -121,7 +121,8 @@ function normalizeText(raw: string): string {
 /**
  * 基于 DOM 节点递归序列化，不使用任何字符串级截断。
  * 每个非 void 标签必然输出完整的开始标签与闭合标签；
- * 超长时按“整棵子树/完整文本片段”粒度裁剪，并输出 … 占位提示。
+ * 超长时按“整棵子树/完整文本片段”粒度裁剪，并输出 … 占位提示；
+ * 到达 maxDepth 层级上限时直接保留当前层直接文本，不输出 …。
  */
 function serializeElement(
   element: Element,
@@ -175,21 +176,12 @@ function serializeElement(
     }
   };
 
-  // 到达子元素层数上限：只保留直接文本，更深层元素子节点不再展开
+  // 到达子元素层数上限：只保留直接文本，更深层元素子节点不再展开，也不输出 …
   if (depth >= maxDepth) {
-    let hasNestedElement = false;
     for (const child of Array.from(element.childNodes)) {
       if (child.nodeType === TEXT_NODE) {
         if (!appendText(child.textContent ?? '')) break;
-        continue;
       }
-      if (child.nodeType === ELEMENT_NODE && !isSkippedElement(child as Element)) {
-        hasNestedElement = true;
-      }
-    }
-    if (hasNestedElement) {
-      // 这里是按层级主动省略，属于完整且合法的节点输出，不是预算截断
-      appendEllipsis();
     }
     return { html: `${open}${inner}${closeTag}`, truncated };
   }

@@ -17,7 +17,7 @@ export const COPY_MODE_EXAMPLE_SNAPSHOT: ElementSnapshot = {
   text: '无线降噪耳机 新品 已售 2.3 万 ¥599 ¥899 包邮 7天退换 加入购物车',
   html: '<div id="product-card" data-sku="A-1024"><div data-role="head"><div data-role="title">无线降噪耳机</div><div data-role="meta"><span data-role="badge">新品</span><span data-role="sales">已售 2.3 万</span></div></div><div data-role="body"><div data-role="price-row"><div data-role="price">¥599</div><div data-role="origin-price">¥899</div></div><div data-role="tags"><span data-role="tag">包邮</span><span data-role="tag">7天退换</span></div></div><button type="button" data-action="add-to-cart" aria-label="加入购物车">加入购物车</button></div>',
   compactHtml:
-    '<div id="product-card" data-sku="A-1024"><div>…</div><div>…</div><button type="button" data-action="add-to-cart" aria-label="加入购物车">加入购物车</button></div>',
+    '<div id="product-card" data-sku="A-1024"><div></div><div></div><button type="button" data-action="add-to-cart" aria-label="加入购物车">加入购物车</button></div>',
   cssStyles:
     'div#product-card { display: flex; flex-direction: column; gap: 12px; width: 320px; padding-top: 16px; padding-right: 16px; padding-bottom: 16px; padding-left: 16px; font-size: 14px; line-height: 20px; color: rgb(17, 24, 39); background-color: rgb(255, 255, 255); border-radius: 8px; box-shadow: rgba(15, 20, 25, 0.06) 0px 2px 8px 0px; border: 1px solid rgb(229, 231, 235); }',
   pageUrl: `https://example.com${COPY_MODE_EXAMPLE_PAGE_PATH}`,

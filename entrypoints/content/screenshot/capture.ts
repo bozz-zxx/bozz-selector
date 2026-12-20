@@ -4,6 +4,7 @@ import {
   SCREENSHOT_THUMBNAIL_MAX_HEIGHT,
   SCREENSHOT_THUMBNAIL_MAX_WIDTH,
 } from '../../../core/constants';
+import { canvasToPngBlob } from '../../../core/clipboard';
 import { createLogger, describeElement, describeError } from '../../../core/logger';
 import type { CaptureVisibleTabResponse } from '../../../core/types';
 
@@ -49,6 +50,8 @@ export interface ScreenshotCaptureResult {
   dataUrl: string;
   width: number;
   height: number;
+  /** 用于写入剪贴板的原始裁剪分辨率 PNG Blob（不持久化到文档） */
+  clipboardBlob?: Blob;
 }
 
 export interface CaptureElementScreenshotOptions {
@@ -218,7 +221,8 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
 }
 
 /**
- * 截取指定元素所在区域（含四周上下文边距），裁剪并压缩为缩略图 data URL。
+ * 截取指定元素所在区域（含四周上下文边距），裁剪并压缩为缩略图 data URL，
+ * 同时导出原始裁剪分辨率的 PNG Blob 供写入系统剪贴板。
  * 通过 background 调用 tabs.captureVisibleTab，内容脚本内用 canvas 裁剪。
  */
 export async function captureElementScreenshot(
@@ -309,15 +313,35 @@ export async function captureElementScreenshot(
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    // 剪贴板写入使用原始裁剪分辨率的 PNG，避免直接复制 320×240 缩略图导致模糊
+    let clipboardBlob: Blob | undefined;
+    try {
+      const clipboardCanvas = document.createElement('canvas');
+      clipboardCanvas.width = sw;
+      clipboardCanvas.height = sh;
+      const clipboardContext = clipboardCanvas.getContext('2d');
+      if (clipboardContext) {
+        clipboardContext.fillStyle = '#ffffff';
+        clipboardContext.fillRect(0, 0, sw, sh);
+        clipboardContext.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
+        clipboardBlob = (await canvasToPngBlob(clipboardCanvas)) ?? undefined;
+      }
+    } catch (error) {
+      logger.warn('captureElementScreenshot 生成剪贴板 PNG 失败', {
+        error: describeError(error),
+      });
+    }
     logger.log('captureElementScreenshot 完成', {
       dataUrlLength: dataUrl.length,
       width: thumbnail.width,
       height: thumbnail.height,
+      clipboardBlobSize: clipboardBlob?.size ?? null,
     });
     return {
       dataUrl,
       width: thumbnail.width,
       height: thumbnail.height,
+      ...(clipboardBlob ? { clipboardBlob } : {}),
     };
   } catch (error) {
     logger.error('captureElementScreenshot 失败', {

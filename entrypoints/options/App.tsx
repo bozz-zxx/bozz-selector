@@ -67,7 +67,7 @@ const COPY_MODE_OPTIONS: Array<{
     title: '简洁模式',
     hint: '默认',
     description:
-      '页面路径 + 仅保留一层闭合 HTML（深层用 … 省略）+ 去除 CSS 与空行，更省 Token。',
+      '页面路径 + 仅保留一层闭合 HTML（不展开更深层）+ 去除 CSS 与空行，更省 Token。',
     features: ['去除 CSS', '仅保留一层子元素', '省 Token'],
   },
 ];
@@ -1084,7 +1084,7 @@ export function App() {
                           </li>
                           <li className="flex gap-2">
                             <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#0f1419]/40" />
-                            <span>4 层嵌套收拢为 1 层闭合标签，深层用 … 省略</span>
+                            <span>4 层嵌套收拢为 1 层闭合标签，不展开更深层</span>
                           </li>
                           <li className="flex gap-2">
                             <span className="mt-[6px] h-1 w-1 shrink-0 rounded-full bg-[#0f1419]/40" />

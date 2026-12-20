@@ -1579,13 +1579,20 @@ describe('AppController 元素截图', () => {
     }
   });
 
-  it('选择元素后对最近选中元素截图，并把缩略图节点追加到文档末尾', async () => {
+  it('选择元素后对最近选中元素截图，把缩略图节点追加到文档末尾并复制图片到剪贴板', async () => {
+    const clipboardBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
     const captureScreenshot = vi.fn(async () => ({
       dataUrl: 'data:image/jpeg;base64,AAAA',
       width: 160,
       height: 90,
+      clipboardBlob,
     }));
-    const controller = new AppController({ picker: createPickerStub(), captureScreenshot });
+    const copyImage = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      captureScreenshot,
+      copyImage,
+    });
     const { editor, calls } = createEditorStub();
     const toast = vi.fn();
     try {
@@ -1632,8 +1639,62 @@ describe('AppController 元素截图', () => {
           { updateSelection: false },
         ],
       });
+      expect(copyImage).toHaveBeenCalledWith({
+        blob: clipboardBlob,
+        dataUrl: 'data:image/jpeg;base64,AAAA',
+      });
       expect(toast).toHaveBeenLastCalledWith(
-        expect.objectContaining({ message: '已保存 <button> 元素截图', tone: 'success' }),
+        expect.objectContaining({
+          message: '已保存 <button> 元素截图并复制到剪贴板',
+          tone: 'success',
+        }),
+      );
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('截图成功但复制图片到剪贴板失败时仍保留缩略图并给出明确提示', async () => {
+    const captureScreenshot = vi.fn(async () => ({
+      dataUrl: 'data:image/jpeg;base64,AAAA',
+      width: 160,
+      height: 90,
+    }));
+    const copyImage = vi.fn(async () => false);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      captureScreenshot,
+      copyImage,
+    });
+    const { editor, calls } = createEditorStub();
+    const toast = vi.fn();
+    try {
+      document.body.innerHTML = '<button id="shot-copy-fail">截图目标</button>';
+      const button = document.getElementById('shot-copy-fail')! as HTMLElement;
+      button.getBoundingClientRect = () =>
+        ({ left: 10, top: 20, right: 90, bottom: 52, width: 80, height: 32, x: 10, y: 20, toJSON: () => ({}) }) as DOMRect;
+      controller.attachEditor(editor);
+      controller.startPicking();
+      controller.onToast(toast);
+
+      (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked(button, { keepActive: true });
+      calls.length = 0;
+
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(true);
+      expect(calls.filter((call) => call.type === 'insertContentAt')).toHaveLength(1);
+      expect(copyImage).toHaveBeenCalledWith({
+        blob: undefined,
+        dataUrl: 'data:image/jpeg;base64,AAAA',
+      });
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          message: '已保存 <button> 元素截图，但复制图片到剪贴板失败',
+          tone: 'info',
+        }),
       );
     } finally {
       controller.destroy();
@@ -1693,6 +1754,114 @@ describe('AppController 元素截图', () => {
       expect(controller.hasScreenshotTarget()).toBe(false);
       await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(false);
       expect(captureScreenshot).not.toHaveBeenCalled();
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('删除编辑器中最后一个元素标签后清空截图目标并禁用截图，撤销后可恢复', async () => {
+    const captureScreenshot = vi.fn(async () => ({
+      dataUrl: 'data:image/jpeg;base64,CCCC',
+      width: 120,
+      height: 60,
+    }));
+    const copyImage = vi.fn(async () => true);
+    const controller = new AppController({
+      picker: createPickerStub(),
+      captureScreenshot,
+      copyImage,
+    });
+    const { editor } = createEditorStub();
+    const toast = vi.fn();
+    const subscriber = vi.fn();
+    try {
+      document.body.innerHTML = '<div id="el-a">A</div><div id="el-b">B</div>';
+      const elA = document.getElementById('el-a')!;
+      const elB = document.getElementById('el-b')!;
+      const rect = () =>
+        ({ left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      elA.getBoundingClientRect = rect;
+      elB.getBoundingClientRect = rect;
+
+      controller.attachEditor(editor);
+      controller.startPicking();
+      controller.onToast(toast);
+      controller.subscribe(subscriber);
+
+      const pick = (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked.bind(controller);
+      pick(elA, { keepActive: true });
+      pick(elB, { keepActive: true });
+      const [idA, idB] = Array.from(
+        (controller as unknown as { selectedElements: Map<string, Element> }).selectedElements.keys(),
+      );
+      expect(idA).toBeTruthy();
+      expect(idB).toBeTruthy();
+
+      // 删除最后一个元素 B 后，截图目标自动回退到剩余的 A
+      subscriber.mockClear();
+      controller.syncSelectedBlocks([idA!]);
+      expect(controller.hasScreenshotTarget()).toBe(true);
+      expect(subscriber).toHaveBeenCalled();
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(true);
+      expect(captureScreenshot).toHaveBeenLastCalledWith(elA, { pluginRoot: null });
+
+      // 删除所有元素标签并退出选择模式后，截图目标清空并通知订阅者禁用按钮
+      subscriber.mockClear();
+      captureScreenshot.mockClear();
+      controller.syncSelectedBlocks([]);
+      controller.stopPicking();
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      expect(controller.getHasScreenshotTargetSnapshot()).toBe(false);
+      expect(subscriber).toHaveBeenCalled();
+      await expect(controller.captureScreenshotForLastSelected()).resolves.toBe(false);
+      expect(captureScreenshot).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: '请先选择一个页面元素再截图', tone: 'info' }),
+      );
+
+      // 撤销恢复元素标签后，截图目标自动恢复
+      controller.syncSelectedBlocks([idA!]);
+      expect(controller.hasScreenshotTarget()).toBe(true);
+    } finally {
+      controller.destroy();
+    }
+  });
+
+  it('清空编辑器或完成复制后也会清空截图目标', () => {
+    const controller = new AppController({ picker: createPickerStub() });
+    const { editor } = createEditorStub();
+    const subscriber = vi.fn();
+    try {
+      document.body.innerHTML = '<div id="el-clear">C</div>';
+      const el = document.getElementById('el-clear')!;
+      el.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, right: 20, bottom: 20, width: 20, height: 20, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      controller.attachEditor(editor);
+      controller.startPicking();
+      controller.subscribe(subscriber);
+      const pick = (
+        controller as unknown as {
+          handleElementPicked: (element: Element, options: { keepActive: boolean }) => void;
+        }
+      ).handleElementPicked.bind(controller);
+
+      pick(el, { keepActive: false });
+      expect(controller.hasScreenshotTarget()).toBe(true);
+      subscriber.mockClear();
+      controller.clear();
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      expect(subscriber).toHaveBeenCalled();
+
+      pick(el, { keepActive: false });
+      expect(controller.hasScreenshotTarget()).toBe(true);
+      subscriber.mockClear();
+      controller.completeCopy(10);
+      expect(controller.hasScreenshotTarget()).toBe(false);
+      expect(subscriber).toHaveBeenCalled();
     } finally {
       controller.destroy();
     }

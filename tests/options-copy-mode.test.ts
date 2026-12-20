@@ -299,7 +299,8 @@ describe('设置页复制模式示例对比区', () => {
     const compactText = compactCard.querySelector('pre')?.textContent ?? '';
     expect(compactText).toContain(`页面路径: ${COPY_MODE_EXAMPLE_PAGE_PATH}`);
     expect(compactText).toContain('HTML：<div id="product-card"');
-    expect(compactText).toContain('<div>…</div>');
+    expect(compactText).toContain('<div></div>');
+    expect(compactText).not.toContain('<div>…</div>');
     expect(compactText).toContain('</div>');
     expect(compactText).toContain(COPY_MODE_EXAMPLE_INSTRUCTION);
     expect(compactText).not.toContain('CSS：');
@@ -317,7 +318,7 @@ describe('设置页复制模式示例对比区', () => {
     // 简洁模式卡片底部展示精简变化摘要
     expect(compactCard.textContent).toContain('精简变化摘要');
     expect(compactCard.textContent).toContain('去除 CSS 样式与内联 style 属性');
-    expect(compactCard.textContent).toContain('4 层嵌套收拢为 1 层闭合标签，深层用 … 省略');
+    expect(compactCard.textContent).toContain('4 层嵌套收拢为 1 层闭合标签，不展开更深层');
     expect(compactCard.textContent).toContain(
       `消除空行与多余空白，减少约 ${examples.savedPercent}% 字符`,
     );

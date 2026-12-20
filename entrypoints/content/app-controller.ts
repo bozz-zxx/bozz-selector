@@ -1,6 +1,10 @@
 import type { Editor, JSONContent } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { copyTextToClipboard } from '../../core/clipboard';
+import {
+  copyImageToClipboard,
+  copyTextToClipboard,
+  type ClipboardImageSource,
+} from '../../core/clipboard';
 import { CARET_GUARD_WINDOW_MS, ZERO_WIDTH_SPACE } from '../../core/constants';
 import { DEFAULT_COPY_MODE, normalizeCopyMode } from '../../core/copy-mode';
 import { DEFAULT_AREA_SELECT_SCOPE, normalizeAreaSelectScope } from '../../core/area-select-scope';
@@ -116,6 +120,8 @@ export interface AppControllerOptions {
   areaSelectScope?: AreaSelectScope;
   /** 剪贴板写入实现，便于单元测试注入 */
   copyText?: (text: string) => Promise<boolean>;
+  /** 剪贴板图片写入实现，便于单元测试注入 */
+  copyImage?: (source: ClipboardImageSource) => Promise<boolean>;
   /** 获取当前页面路径（含 query），便于单元测试注入 */
   getPagePath?: () => string;
   /** 元素截图实现，便于单元测试注入 */
@@ -199,6 +205,7 @@ export class AppController {
   private readonly areaPicker: AreaPickerLike;
   private readonly selectedOverlay: SelectedOverlayLike;
   private readonly copyText: (text: string) => Promise<boolean>;
+  private readonly copyImage: (source: ClipboardImageSource) => Promise<boolean>;
   private readonly getPagePath: () => string;
   private readonly captureScreenshot: (
     element: Element,
@@ -233,6 +240,7 @@ export class AppController {
       options.areaSelectScope ?? DEFAULT_AREA_SELECT_SCOPE,
     );
     this.copyText = options.copyText ?? copyTextToClipboard;
+    this.copyImage = options.copyImage ?? copyImageToClipboard;
     this.getPagePath = options.getPagePath ?? (() => `${location.pathname}${location.search}`);
     this.captureScreenshot = options.captureScreenshot ?? captureElementScreenshot;
     this.selectedOverlay =
@@ -296,23 +304,38 @@ export class AppController {
     return false;
   }
 
-  /** 根据编辑器当前文档中的元素块 ID 同步已选元素集合与页面蒙版 */
+  /** 根据编辑器当前文档中的元素块 ID 同步已选元素集合、截图目标与页面蒙版 */
   syncSelectedBlocks(blockIds: Iterable<string>): void {
     const activeIds = new Set(blockIds);
     this.selectedElements.clear();
+    let lastRemaining: Element | null = null;
+    let lastPickedStillSelected = false;
     for (const blockId of activeIds) {
       const element = this.knownElements.get(blockId);
       if (element && element.isConnected) {
         this.selectedElements.set(blockId, element);
+        lastRemaining = element;
+        if (element === this.lastPickedElement) {
+          lastPickedStillSelected = true;
+        }
       }
+    }
+    const nextLastPicked = lastPickedStillSelected ? this.lastPickedElement : lastRemaining;
+    const screenshotTargetChanged = this.lastPickedElement !== nextLastPicked;
+    if (screenshotTargetChanged) {
+      this.lastPickedElement = nextLastPicked;
     }
     logger.log('syncSelectedBlocks', {
       activeBlockIds: activeIds.size,
       selectedElements: this.selectedElements.size,
       knownElements: this.knownElements.size,
+      screenshotTargetChanged,
       mode: this.modeValue,
     });
     this.refreshSelectedOverlay();
+    if (screenshotTargetChanged) {
+      this.emit();
+    }
   }
 
   /** 更新元素选择快捷键配置；设置页保存后由 content script 通过 storage 变化调用 */
@@ -583,7 +606,12 @@ export class AppController {
     });
     this.editor.chain().focus().clearContent(true).run();
     this.selectedElements.clear();
+    const screenshotTargetChanged = this.lastPickedElement !== null;
+    this.lastPickedElement = null;
     this.refreshSelectedOverlay();
+    if (screenshotTargetChanged) {
+      this.emit();
+    }
     logger.log('clear 完成', {
       docSize: this.editor.state?.doc?.content?.size ?? null,
       selectedElements: this.selectedElements.size,
@@ -665,7 +693,12 @@ export class AppController {
     });
     editor.commands.clearContent(true);
     this.selectedElements.clear();
+    const screenshotTargetChanged = this.lastPickedElement !== null;
+    this.lastPickedElement = null;
     this.refreshSelectedOverlay();
+    if (screenshotTargetChanged) {
+      this.emit();
+    }
     this.emitToast(`复制成功，已复制 ${charCount} 个字符`, 'success');
     return true;
   }
@@ -868,11 +901,20 @@ export class AppController {
         this.emit();
       }
       this.focusEditorSoon();
-      this.emitToast(`已保存 <${tagName}> 元素截图`, 'success');
+      const copied = await this.copyImage({
+        blob: result.clipboardBlob,
+        dataUrl: result.dataUrl,
+      });
+      if (copied) {
+        this.emitToast(`已保存 <${tagName}> 元素截图并复制到剪贴板`, 'success');
+      } else {
+        this.emitToast(`已保存 <${tagName}> 元素截图，但复制图片到剪贴板失败`, 'info');
+      }
       logger.log('captureElementToEditor 成功', {
         tagName,
         width: result.width,
         height: result.height,
+        copied,
       });
       return true;
     } catch (error) {

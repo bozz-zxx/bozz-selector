@@ -298,7 +298,7 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
     const compact = snapshot.compactHtml!;
 
     expect(compact).toBe(
-      '<div id="a" data-testid="root-card">主文本<div data-role="child">…</div><p>兄弟节点</p></div>',
+      '<div id="a" data-testid="root-card">主文本<div data-role="child"></div><p>兄弟节点</p></div>',
     );
     // 所有非 void 标签严格成对闭合
     assertBalancedHtml(compact);
@@ -428,7 +428,7 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
     expect(formatted).not.toContain('class=');
     expect(formatted).not.toContain('<section');
     expect(formatted).not.toContain('<span');
-    expect(formatted).toContain('<div id="wrap"><div>…</div><p>同级文本</p></div>');
+    expect(formatted).toContain('<div id="wrap"><div></div><p>同级文本</p></div>');
     const html = formatted.split('HTML：')[1]!;
     assertBalancedHtml(html);
     expect(html).not.toMatch(/[\r\n]/);
@@ -499,11 +499,11 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
         '<div class="x"><span>深层文本</span></div><p>说明段落</p>';
       const snapshot = extractElementSnapshot(document.body);
       expect(snapshot.compactHtml).toBe(
-        '<body id="b"><div>…</div><p>说明段落</p></body>',
+        '<body id="b"><div></div><p>说明段落</p></body>',
       );
       const formatted = formatElementSnapshot(snapshot, 1, 'compact');
       expect(formatted).toContain(
-        'HTML：<body id="b"><div>…</div><p>说明段落</p></body>',
+        'HTML：<body id="b"><div></div><p>说明段落</p></body>',
       );
       expect(formatted).not.toContain('（无内容）');
       assertBalancedHtml(formatted.split('HTML：')[1]!);
@@ -644,9 +644,9 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
     const compactAfter = buildPromptText(makeDoc(false), 'compact');
     expect(compactAfter.length).toBeLessThanOrEqual(MAX_PROMPT_LENGTH);
     expect(compactAfter).toContain('【元素 1】标签：div 文本：第一个元素');
-    expect(compactAfter).toContain('HTML：<div id="first"><div>…</div><p>说明</p></div>');
+    expect(compactAfter).toContain('HTML：<div id="first"><div></div><p>说明</p></div>');
     expect(compactAfter).toContain('【元素 2】标签：div 文本：第二个元素');
-    expect(compactAfter).toContain('HTML：<div id="first"><div>…</div><p>说明</p></div>');
+    expect(compactAfter).toContain('HTML：<div id="first"><div></div><p>说明</p></div>');
     expect(compactAfter).toContain('已截断');
     expect(compactAfter).not.toContain('超超超');
     assertBalancedHtmlLines(compactAfter);
@@ -654,7 +654,7 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
     const compactBefore = buildPromptText(makeDoc(true), 'compact');
     expect(compactBefore.length).toBeLessThanOrEqual(MAX_PROMPT_LENGTH);
     expect(compactBefore).toContain('【元素 1】标签：div 文本：第一个元素');
-    expect(compactBefore).toContain('HTML：<div id="first"><div>…</div><p>说明</p></div>');
+    expect(compactBefore).toContain('HTML：<div id="first"><div></div><p>说明</p></div>');
     expect(compactBefore).toContain('已截断');
     expect(compactBefore).not.toContain('超超超');
     assertBalancedHtmlLines(compactBefore);
@@ -680,7 +680,7 @@ describe('compactifyHtml 基础安全性', () => {
     const bodyCompact = compactifyHtml(
       '<body id="b"><div><span>深层</span></div><p>说明段落</p></body>',
     );
-    expect(bodyCompact).toBe('<body id="b"><div>…</div><p>说明段落</p></body>');
+    expect(bodyCompact).toBe('<body id="b"><div></div><p>说明段落</p></body>');
     assertBalancedHtml(bodyCompact);
 
     const textBodyCompact = compactifyHtml('<body id="b">纯文本内容</body>');
@@ -699,7 +699,7 @@ describe('compactifyHtml 基础安全性', () => {
       '<div id="x"><div><span>深层</span></div></div>\n<p>第二根</p><script>window.x=1</script><input type="text">',
     );
     expect(compact).toBe(
-      '<div id="x"><div>…</div></div><p>第二根</p><input type="text">',
+      '<div id="x"><div></div></div><p>第二根</p><input type="text">',
     );
     assertBalancedHtml(compact);
     expect(compactifyHtml('前置文本<span>行内</span>')).toBe(
@@ -723,7 +723,7 @@ describe('compactifyHtml 基础安全性', () => {
     const compact = compactifyHtml(html);
     assertBalancedHtml(compact);
     expect(compact).toBe(
-      '<div id="root"><section data-x="1">…</section><ul>…</ul><textarea>文本</textarea></div>',
+      '<div id="root"><section data-x="1"></section><ul></ul><textarea>文本</textarea></div>',
     );
     expect(compact).not.toMatch(/[\r\n]/);
     expect(compact).not.toContain('<div><span');
@@ -744,7 +744,7 @@ describe('默认复制模式为简洁模式', () => {
       elementId: 'card',
       text: '卡片文本',
       html: '<div id="card" class="card" style="color: red"><div><span>深层文本</span></div></div>',
-      compactHtml: '<div id="card"><div>…</div></div>',
+      compactHtml: '<div id="card"><div></div></div>',
       cssStyles: 'div#card { display: flex; color: red; }',
       pageUrl: 'https://example.com/card',
       pageTitle: '卡片',
@@ -765,7 +765,7 @@ describe('默认复制模式为简洁模式', () => {
 
     const prompt = buildPromptText(doc);
     expect(prompt).toBe(
-      '【元素 1】标签：div 文本：卡片文本\nHTML：<div id="card"><div>…</div></div>\n改一下样式',
+      '【元素 1】标签：div 文本：卡片文本\nHTML：<div id="card"><div></div></div>\n改一下样式',
     );
     expect(prompt).not.toContain('CSS：');
 
@@ -775,7 +775,7 @@ describe('默认复制模式为简洁模式', () => {
 
     const formatted = formatElementSnapshot(snapshot, 1);
     expect(formatted).toContain('【元素 1】标签：div 文本：卡片文本');
-    expect(formatted).toContain('HTML：<div id="card"><div>…</div></div>');
+    expect(formatted).toContain('HTML：<div id="card"><div></div></div>');
     expect(formatted).not.toContain('CSS：');
   });
 });

@@ -449,10 +449,10 @@ export function EditorWindow({
         capturingScreenshot
           ? '正在保存截图…'
           : hasScreenshotTarget
-            ? '保存所选元素截图'
+            ? '保存并复制所选元素截图'
             : '请先选择一个页面元素再截图'
       }
-      aria-label="保存所选元素截图"
+      aria-label="保存并复制所选元素截图"
       className={[
         'flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors',
         screenshotDisabled
