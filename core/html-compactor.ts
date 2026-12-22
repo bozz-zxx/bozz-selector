@@ -1,6 +1,6 @@
 import { HTML_MAX_LENGTH } from './constants';
 import { createLogger, describeElement, describeError } from './logger';
-import { isCssResourceElement } from './html-sanitizer';
+import { isCssResourceElement, shouldKeepHtmlAttribute } from './html-sanitizer';
 
 const logger = createLogger('html-compactor');
 
@@ -43,18 +43,10 @@ function isSkippedElement(element: Element): boolean {
   return SKIPPED_ELEMENTS.has(tag) || isCssResourceElement(element);
 }
 
-function shouldKeepAttribute(name: string): boolean {
-  const lower = name.toLowerCase();
-  // 与现有快照精简规则保持一致：移除 class/style，另外去掉内联事件处理器
-  if (lower === 'class' || lower === 'style') return false;
-  if (lower.startsWith('on')) return false;
-  return true;
-}
-
 function getCompactAttributes(element: Element): Array<[string, string]> {
   const attributes: Array<[string, string]> = [];
   for (const attribute of Array.from(element.attributes)) {
-    if (!shouldKeepAttribute(attribute.name)) continue;
+    if (!shouldKeepHtmlAttribute(attribute.name)) continue;
     // 仅在过滤判断时比较小写名称，输出保留原始大小写（如 SVG viewBox / preserveAspectRatio）
     const name = attribute.name;
     // 属性值里的换行/连续空白也压成单个空格，避免污染紧凑输出
@@ -221,7 +213,7 @@ function serializeElement(
 /**
  * 从真实 DOM 元素提取紧凑 HTML：
  * - 保留所选元素及内部最多 maxDepth 层（默认 1 层）子元素；
- * - 移除 class/style/内联事件属性；
+ * - 移除 class/style/内联事件与框架噪音属性；
  * - 压缩文本与属性中的换行/连续空白；
  * - 按 DOM 树预算裁剪，所有非 void 标签严格成对闭合。
  */

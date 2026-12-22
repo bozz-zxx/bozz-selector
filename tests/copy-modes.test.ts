@@ -82,6 +82,73 @@ function makeDeepElement(): HTMLElement {
   return root;
 }
 
+function makeNoiseElement(): HTMLElement {
+  const root = document.createElement('div');
+  root.id = 'card';
+  root.setAttribute('class', 'card shadow');
+  root.setAttribute('data-v-7ba5bd90', '');
+  root.setAttribute('data-testid', 'card');
+  root.setAttribute('data-role', 'panel');
+  root.setAttribute('aria-label', '商品卡片');
+  root.setAttribute('data-emotion', 'css-abc');
+  root.setAttribute('onclick', 'alert(1)');
+  root.innerHTML = [
+    '<button type="button" name="buy" value="1" placeholder="备注" disabled data-n-head-ssr="true" data-reactroot="" ng-version="17.0.0">加入购物车</button>',
+    '<a href="/detail" title="查看详情" data-vue-abc="" data-reactid=".0" _ngcontent-abc-c1="" data-value="42" data-x="keep">详情</a>',
+    '<img src="/a.png" alt="商品图片" style="width:20px" data-svelte-h="svelte-1" data-hk-0="1">',
+    '<svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet" ng-reflect-name="icon" data-astro-cid-123="" data-styled-0="" class="ico"><path d="M0 0" fill="none"/></svg>',
+  ].join('');
+  return root;
+}
+
+function assertNoiseAttributesFiltered(html: string): void {
+  for (const noise of [
+    'data-v-',
+    'data-n-head',
+    'data-vue-',
+    'data-reactid',
+    'data-reactroot',
+    '_ngcontent-',
+    '_nghost-',
+    'ng-reflect-',
+    'ng-version',
+    'data-svelte-',
+    'data-hk-',
+    'data-astro-',
+    'data-emotion',
+    'data-styled',
+    'class=',
+    'style=',
+    'onclick',
+  ]) {
+    expect(html).not.toContain(noise);
+  }
+}
+
+function assertSemanticAttributesKept(html: string): void {
+  for (const attribute of [
+    'id="card"',
+    'data-testid="card"',
+    'data-role="panel"',
+    'aria-label="商品卡片"',
+    'type="button"',
+    'name="buy"',
+    'value="1"',
+    'placeholder="备注"',
+    'href="/detail"',
+    'title="查看详情"',
+    'data-value="42"',
+    'data-x="keep"',
+    'src="/a.png"',
+    'alt="商品图片"',
+    'viewBox="0 0 24 24"',
+    'preserveAspectRatio="xMidYMid meet"',
+  ]) {
+    expect(html).toContain(attribute);
+  }
+  expect(html).toMatch(/<button[^>]*\bdisabled\b/);
+}
+
 function snapshotFromElement(element: Element, overrides: Partial<ElementSnapshot> = {}): ElementSnapshot {
   document.body.appendChild(element);
   const snapshot = extractElementSnapshot(element);
@@ -270,6 +337,29 @@ describe('详细模式（normal）：路径 + 默认截断 HTML + 紧凑 CSS', (
     expect(formatted).toContain('CSS：');
   });
 
+  it('详细模式复制输出过滤框架噪音属性并保留语义、业务 data-* 与 SVG 属性', () => {
+    const root = makeNoiseElement();
+    const snapshot = snapshotFromElement(root);
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [elementNode(snapshot), { type: 'text', text: '参考这个卡片结构' }],
+        },
+      ],
+    };
+
+    const prompt = buildPromptText(doc, 'normal');
+    const copyText = buildCopyText(prompt, '/card', 'normal');
+
+    assertSemanticAttributesKept(snapshot.html);
+    assertNoiseAttributesFiltered(snapshot.html);
+    assertSemanticAttributesKept(copyText);
+    assertNoiseAttributesFiltered(copyText);
+    expect(copyText).toContain('参考这个卡片结构');
+  });
+
   it('历史快照中的多余换行 CSS 在导出时也会被压成单行', () => {
     const legacy = {
       id: 'legacy',
@@ -354,6 +444,30 @@ describe('简洁模式：DOM 树一层裁剪 + 标签闭合保障', () => {
       expect(line.trim().length).toBeGreaterThan(0);
       expect(line).not.toMatch(/\r/);
     }
+  });
+
+  it('简洁模式过滤框架噪音属性并保留语义、业务 data-* 与 SVG 大小写属性', () => {
+    const root = makeNoiseElement();
+    const snapshot = snapshotFromElement(root);
+    const compact = snapshot.compactHtml ?? '';
+
+    assertSemanticAttributesKept(compact);
+    assertNoiseAttributesFiltered(compact);
+    assertBalancedHtml(compact);
+
+    const doc: JSONContent = {
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [elementNode(snapshot), { type: 'text', text: '按这个结构优化' }],
+        },
+      ],
+    };
+    const compactText = buildCopyText(buildPromptText(doc, 'compact'), '/card', 'compact');
+    assertNoiseAttributesFiltered(compactText);
+    expect(compactText).toContain('按这个结构优化');
+    assertBalancedHtmlLines(compactText);
   });
 
   it('直接子元素中的 void 标签保持合法 HTML（img/input/br 无闭合标签）', () => {
@@ -727,6 +841,17 @@ describe('compactifyHtml 基础安全性', () => {
     );
     expect(compact).not.toMatch(/[\r\n]/);
     expect(compact).not.toContain('<div><span');
+  });
+
+  it('历史 HTML 回退紧凑化同样过滤框架噪音属性并保留业务 data-*', () => {
+    const compact = compactifyHtml(
+      '<div id="legacy" data-v-7ba5bd90 data-testid="legacy" class="x" style="color:red" onclick="x()"><span data-reactid=".1" data-role="label" aria-label="标签">内容</span></div>',
+    );
+    expect(compact).toBe(
+      '<div id="legacy" data-testid="legacy"><span data-role="label" aria-label="标签">内容</span></div>',
+    );
+    assertNoiseAttributesFiltered(compact);
+    assertBalancedHtml(compact);
   });
 
   it('详细模式使用的 extractElementHtml 仍保持原有默认截断结构', () => {

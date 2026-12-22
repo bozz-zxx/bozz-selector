@@ -57,6 +57,45 @@ describe('extractElementHtml', () => {
     expect(html).not.toContain('color: red');
   });
 
+  it('过滤框架噪音属性并保留语义、业务 data-* 与 SVG 大小写属性', () => {
+    const element = document.createElement('div');
+    element.innerHTML = [
+      '<section id="card" data-v-7ba5bd90 data-n-head-ssr data-testid="card" data-role="panel" aria-label="卡片" onclick="alert(1)">',
+      '<a href="/detail" title="查看" data-vue-abc="" data-reactid=".0" data-reactroot="" _ngcontent-abc-c1="" _nghost-abc-c2="" ng-reflect-href="/detail" ng-version="17.0.0" data-astro-cid-123="" data-svelte-h="svelte-1" data-hk-0="1" data-emotion-css="css-1" data-styled-0="" data-x="keep">详情</a>',
+      '<svg viewBox="0 0 24 24" preserveAspectRatio="xMidYMid meet"><path d="M0 0" fill="none"/></svg>',
+      '</section>',
+    ].join('');
+    const html = extractElementHtml(element);
+    expect(html).toContain('id="card"');
+    expect(html).toContain('data-testid="card"');
+    expect(html).toContain('data-role="panel"');
+    expect(html).toContain('aria-label="卡片"');
+    expect(html).toContain('href="/detail"');
+    expect(html).toContain('title="查看"');
+    expect(html).toContain('data-x="keep"');
+    expect(html).toContain('viewBox="0 0 24 24"');
+    expect(html).toContain('preserveAspectRatio="xMidYMid meet"');
+    for (const noise of [
+      'data-v-',
+      'data-n-head',
+      'data-vue-',
+      'data-reactid',
+      'data-reactroot',
+      '_ngcontent-',
+      '_nghost-',
+      'ng-reflect-',
+      'ng-version',
+      'data-astro-',
+      'data-svelte-',
+      'data-hk-',
+      'data-emotion',
+      'data-styled',
+      'onclick',
+    ]) {
+      expect(html).not.toContain(noise);
+    }
+  });
+
   it('超过深度限制时截断并给出提示', () => {
     const root = document.createElement('div');
     let current = root;
@@ -101,6 +140,22 @@ describe('extractElementSnapshot', () => {
     expect(snapshot).not.toHaveProperty('selector');
     expect(snapshot).not.toHaveProperty('styles');
     expect(snapshot).not.toHaveProperty('parentInfo');
+  });
+
+  it('提取快照时过滤框架噪音属性并保留业务属性', () => {
+    document.body.innerHTML =
+      '<section class="card"><button id="login" data-v-7ba5bd90 data-n-head-ssr data-testid="login-btn" data-role="submit" aria-label="登录" class="login-btn" style="color: red">登录</button></section>';
+    const button = document.getElementById('login')!;
+    const snapshot = extractElementSnapshot(button);
+
+    expect(snapshot.html).toContain('id="login"');
+    expect(snapshot.html).toContain('data-testid="login-btn"');
+    expect(snapshot.html).toContain('data-role="submit"');
+    expect(snapshot.html).toContain('aria-label="登录"');
+    expect(snapshot.html).not.toContain('data-v-');
+    expect(snapshot.html).not.toContain('data-n-head');
+    expect(snapshot.html).not.toContain('class=');
+    expect(snapshot.html).not.toContain('style=');
   });
 
   it('元素已从页面移除时抛出错误', () => {
